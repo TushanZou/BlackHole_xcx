@@ -1,0 +1,375 @@
+export const ROUND_SECONDS = 180;
+export const MAX_DIAMETER = 22.5;
+export const START_X = -9;
+export const START_Z = 9;
+export const LIMIT = 100;
+const START_RADIUS = .75;
+const RADIUS_SQUARED_PER_MASS = .085;
+const MAX_RADIUS = MAX_DIAMETER / 2;
+const MASS_AT_MAX_SIZE = Math.ceil((MAX_RADIUS ** 2 - START_RADIUS ** 2) / RADIUS_SQUARED_PER_MASS);
+const CELL = 4;
+const CELLS = Math.ceil((LIMIT + CELL) / CELL) * 2;
+
+export const types = {
+  parcel: { label: '快递包裹', diameter: .8, mass: 1, width: .47, length: .39, height: .27, duration: .24 },
+  cone: { label: '路锥', diameter: 0.9, mass: 1, width: .36, length: .36, height: .52, duration: .24 },
+  box: { label: '纸箱', diameter: 0.9, mass: 1, width: .50, length: .49, height: .43, duration: .26 },
+  flowerpot: { label: '盆栽', diameter: 1.05, mass: 1, width: .39, length: .39, height: .65, duration: .26 },
+  bin: { label: '垃圾桶', diameter: 1.2, mass: 2, width: .57, length: .58, height: .77, duration: .31 },
+  bollard: { label: '路桩', diameter: 1.1, mass: 1, width: .32, length: .32, height: .78, duration: .25 },
+  crate: { label: '木货箱', diameter: 1.3, mass: 2, width: .78, length: .70, height: .55, duration: .28 },
+  person: { label: '行人', diameter: 1.4, mass: 3, width: .42, length: .38, height: 1.20, duration: .29 },
+  recyclingBin: { label: '回收箱', diameter: 1.4, mass: 3, width: .63, length: .53, height: .90, duration: .31 },
+  barrel: { label: '货运桶', diameter: 1.5, mass: 3, width: .66, length: .66, height: .88, duration: .32 },
+  shoppingCart: { label: '购物车', diameter: 1.65, mass: 3, width: .58, length: .91, height: .91, duration: .33 },
+  bench: { label: '长椅', diameter: 1.7, mass: 3, width: 1.34, length: .60, height: .75, duration: .34 },
+  trafficLight: { label: '红绿灯', diameter: 1.8, mass: 4, width: .34, length: .31, height: 2.17, duration: .34 },
+  parkingSign: { label: '停车指示牌', diameter: 1.8, mass: 3, width: .78, length: .33, height: 1.68, duration: .32 },
+  scooter: { label: '滑板车', diameter: 1.85, mass: 4, width: .42, length: 1.06, height: 1.08, duration: .34 },
+  trafficBarrier: { label: '路障', diameter: 1.9, mass: 4, width: 1.36, length: .43, height: .64, duration: .34 },
+  lamp: { label: '路灯', diameter: 2, mass: 4, width: .30, length: .68, height: 2.68, duration: .37 },
+  planter: { label: '花箱', diameter: 2.2, mass: 5, width: 1.43, length: .88, height: .74, duration: .36 },
+  fuelPump: { label: '加油机', diameter: 2.2, mass: 5, width: .84, length: .66, height: 1.57, duration: .35 },
+  bicycle: { label: '自行车', diameter: 2.3, mass: 5, width: .53, length: 1.72, height: 1.14, duration: .37 },
+  stall: { label: '早餐摊', diameter: 2.4, mass: 6, width: 1.52, length: .96, height: 1.72, duration: .38 },
+  tree: { label: '树', diameter: 2.6, mass: 6, width: 1.81, length: 1.81, height: 2.15, duration: .40 },
+  picnicTable: { label: '野餐桌', diameter: 2.8, mass: 7, width: 1.68, length: 1.48, height: .79, duration: .38 },
+  car: { label: '轿车', diameter: 3, mass: 8, width: 1.39, length: 2.68, height: 1.12, duration: .38 },
+  swing: { label: '秋千架', diameter: 3.4, mass: 10, width: 2.66, length: 1.16, height: 1.83, duration: .44 },
+  slide: { label: '滑梯', diameter: 3.5, mass: 11, width: 1.28, length: 2.52, height: 1.69, duration: .43 },
+  basketballHoop: { label: '篮球架', diameter: 3.6, mass: 11, width: 1.61, length: 1.35, height: 2.99, duration: .44 },
+  marketStall: { label: '集市摊棚', diameter: 3.7, mass: 12, width: 2.35, length: 1.48, height: 1.99, duration: .44 },
+  shelter: { label: '公交候车亭', diameter: 3.8, mass: 12, width: .73, length: 3.48, height: 1.48, duration: .45 },
+  monument: { label: '广场雕塑', diameter: 4, mass: 12, width: 1.84, length: 1.84, height: 2.84, duration: .46 },
+  greenhouse: { label: '苗圃温室', diameter: 4.3, mass: 14, width: 2.83, length: 3.26, height: 2.12, duration: .46 },
+  fountain: { label: '喷泉', diameter: 4.6, mass: 16, width: 3.08, length: 3.08, height: 1.56, duration: .46 },
+  gazebo: { label: '凉亭', diameter: 4.8, mass: 19, width: 3.12, length: 3.02, height: 2.85, duration: .48 },
+  fuelCanopy: { label: '加油棚', diameter: 4.9, mass: 16, width: 4.65, length: 2.28, height: 2.62, duration: .48 },
+  container: { label: '集装箱', diameter: 4.9, mass: 20, width: 2.22, length: 3.64, height: 1.84, duration: .48 },
+  bus: { label: '公交车', diameter: 5, mass: 18, width: 1.68, length: 4.64, height: 1.70, duration: .49 },
+  van: { label: '送货车', diameter: 5.5, mass: 24, width: 1.84, length: 4.20, height: 2.28, duration: .50 },
+  shop: { label: '商铺', diameter: 7.2, mass: 45, width: 4.3, length: 3.9, height: 3.65, duration: .54 },
+  apartment: { label: '住宅楼', diameter: 8.4, mass: 57, width: 4.60, length: 4.50, height: 5.15, duration: .55 },
+  block: { label: '写字楼', diameter: 10, mass: 85, width: 6.4, length: 6.1, height: 6.85, duration: .58 },
+  tower: { label: '地标大楼', diameter: 12.5, mass: 150, width: 7.9, length: 7.3, height: 10.4, duration: .60 },
+  townHall: { label: '镇政府', diameter: 15.5, mass: 220, width: 8.96, length: 6.90, height: 6.88, duration: .60 },
+};
+
+export type Kind = keyof typeof types;
+export type Phase = 'ready' | 'running' | 'paused' | 'settling' | 'results';
+export type Route = { x: number; z: number; length: number; yaw: number; speed: number; offset: number };
+export type Spawn = { kind: Kind; x: number; z: number; yaw: number; color: number; route?: Route };
+
+export const milestones: Kind[] = ['car', 'bus', 'shop', 'apartment', 'block', 'tower', 'townHall'];
+export const radiusFor = (mass: number) => Math.min(MAX_RADIUS, Math.sqrt(START_RADIUS ** 2 + RADIUS_SQUARED_PER_MASS * mass));
+export const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
+
+export class Target {
+  readonly spawn: Spawn;
+  readonly form: (typeof types)[Kind];
+  x = 0;
+  y = 0;
+  z = 0;
+  yaw = 0;
+  pitch = 0;
+  roll = 0;
+  state: 'standing' | 'falling' | 'gone' = 'standing';
+  cell = -1;
+  stamp = 0;
+  fallAge = 0;
+  fallX = 0;
+  fallZ = 0;
+  startX = 0;
+  startZ = 0;
+  startPitch = 0;
+  startRoll = 0;
+  tipPitch = 0;
+  tipRoll = 0;
+
+  constructor(spawn: Spawn) {
+    this.spawn = spawn;
+    this.form = types[spawn.kind];
+    this.reset();
+  }
+
+  reset() {
+    this.x = this.spawn.x;
+    this.z = this.spawn.z;
+    this.y = this.pitch = this.roll = this.fallAge = 0;
+    this.yaw = this.spawn.yaw;
+    this.cell = -1;
+    this.stamp = 0;
+    this.state = 'standing';
+  }
+
+  moveOnRoute(time: number) {
+    const route = this.spawn.route;
+    if (!route) return;
+    const travel = (time * route.speed + route.offset) % (2 * route.length);
+    const forward = travel <= route.length;
+    const distance = forward ? travel : 2 * route.length - travel;
+    this.x = route.x + Math.sin(route.yaw) * distance;
+    this.z = route.z + Math.cos(route.yaw) * distance;
+    this.yaw = route.yaw + (forward ? 0 : Math.PI);
+  }
+
+  tipToward(x: number, z: number) {
+    const dx = x - this.x;
+    const dz = z - this.z;
+    const right = dx * Math.cos(this.yaw) - dz * Math.sin(this.yaw);
+    const forward = dz * Math.cos(this.yaw) + dx * Math.sin(this.yaw);
+    const vehicle = this.spawn.kind === 'car' || this.spawn.kind === 'bus' || this.spawn.kind === 'van';
+    const building = this.form.mass >= 45;
+    this.tipPitch = building ? -.095 * Math.sign(forward) : (vehicle ? 1.31 : .88) * Math.sign(forward);
+    this.tipRoll = clamp(-right / this.form.width, -.6, .6) * (building ? .20 : vehicle ? .44 : 1.2);
+  }
+
+  startFall(holeX: number, holeZ: number, radius: number) {
+    this.state = 'falling';
+    this.startX = this.x;
+    this.startZ = this.z;
+    this.startPitch = this.pitch;
+    this.startRoll = this.roll;
+    const dx = this.x - holeX;
+    const dz = this.z - holeZ;
+    const distance = Math.hypot(dx, dz);
+    // Leave room for the footprint while keeping the entry on the contact side.
+    // A target that was already inside drops locally instead of sliding outward.
+    const inset = Math.min(radius * .38, Math.min(this.form.width, this.form.length) * .52);
+    const entryScale = distance ? Math.min(1, (radius - inset) / distance) : 1;
+    this.fallX = holeX + dx * entryScale;
+    this.fallZ = holeZ + dz * entryScale;
+    this.tipToward(holeX, holeZ);
+  }
+
+  updateFall(dt: number) {
+    this.fallAge += dt;
+    const t = Math.min(1, this.fallAge / this.form.duration);
+    if (t >= 1) return true;
+    const pull = 1 - (1 - Math.min(1, t * 2.2)) ** 2;
+    const tip = Math.sin(Math.min(1, t * 1.45) * Math.PI / 2);
+    this.x = this.startX + (this.fallX - this.startX) * pull;
+    this.z = this.startZ + (this.fallZ - this.startZ) * pull;
+    this.pitch = this.startPitch + (this.tipPitch - this.startPitch) * tip;
+    this.roll = this.startRoll + (this.tipRoll - this.startRoll) * tip;
+    this.y = -(Math.max(this.form.height, this.form.length) + .9) * t ** 2.15;
+    return false;
+  }
+}
+
+function cellIndex(n: number) {
+  return clamp(Math.floor(n / CELL) + CELLS / 2, 0, CELLS - 1);
+}
+
+function distanceOnSegment(x: number, z: number, ax: number, az: number, dx: number, dz: number, inverse: number) {
+  return inverse ? clamp(((x - ax) * dx + (z - az) * dz) * inverse, 0, 1) : 0;
+}
+
+export class World {
+  readonly targets: Target[];
+  private readonly moving: Target[];
+  private readonly grid: Target[][] = Array.from({ length: CELLS * CELLS }, () => []);
+  private readonly falling: Target[] = [];
+  private readonly leaning: Target[] = [];
+  private readonly candidates: Target[] = [];
+  private stamp = 0;
+  private pausedPhase: Phase = 'ready';
+  private lastSwallow = -10;
+  x = START_X;
+  z = START_Z;
+  radius = radiusFor(0);
+  mass = 0;
+  score = 0;
+  count = 0;
+  combo = 0;
+  time = 0;
+  visualTime = 0;
+  phase: Phase = 'ready';
+  pulse = 0;
+  impact = 0;
+  lastTarget: Target | null = null;
+  lastUnlocked: Kind | null = null;
+  onCapture?: (target: Target) => void;
+
+  constructor(spawns: Spawn[]) {
+    this.targets = spawns.map(spawn => new Target(spawn));
+    this.moving = this.targets.filter(target => target.spawn.route);
+    this.reset();
+  }
+
+  get diameter() { return this.radius * 2; }
+  get activeFalls() { return this.falling.length; }
+  get fallingTargets(): readonly Target[] { return this.falling; }
+  get remaining() { return ROUND_SECONDS - this.time; }
+  get nextMilestone() { return milestones.find(kind => types[kind].diameter > this.diameter); }
+
+  reset(startingSize: 'initial' | 'maximum' = 'initial') {
+    this.x = START_X;
+    this.z = START_Z;
+    this.mass = startingSize === 'maximum' ? MASS_AT_MAX_SIZE : 0;
+    this.radius = radiusFor(this.mass);
+    this.score = this.count = this.combo = 0;
+    this.time = this.visualTime = this.stamp = 0;
+    this.lastSwallow = -10;
+    this.pulse = this.impact = 0;
+    this.lastTarget = this.lastUnlocked = null;
+    this.falling.length = this.leaning.length = this.candidates.length = 0;
+    this.phase = this.pausedPhase = 'ready';
+    for (const bucket of this.grid) bucket.length = 0;
+    for (const target of this.targets) {
+      target.reset();
+      target.moveOnRoute(0);
+      this.index(target);
+    }
+  }
+
+  start() {
+    if (this.phase === 'ready') this.phase = 'running';
+  }
+
+  pause() {
+    if (this.phase === 'running' || this.phase === 'settling' || this.phase === 'ready') {
+      this.pausedPhase = this.phase;
+      this.phase = 'paused';
+    }
+  }
+
+  resume() {
+    if (this.phase === 'paused') this.phase = this.pausedPhase;
+  }
+
+  step(elapsed: number, dx = 0, dz = 0) {
+    if (this.phase === 'paused' || this.phase === 'results') return;
+    const dt = clamp(elapsed, 0, .05);
+    this.visualTime += dt;
+    this.pulse *= Math.exp(-4 * dt);
+    this.impact *= Math.exp(-7 * dt);
+    if (this.pulse < .001) this.pulse = 0;
+    if (this.impact < .001) this.impact = 0;
+    if (this.phase === 'ready') return;
+    if (this.phase === 'running') {
+      this.time = Math.min(ROUND_SECONDS, this.time + elapsed);
+      if (this.time - this.lastSwallow > 1.5) this.combo = 0;
+      if (this.remaining <= 0) {
+        this.phase = 'settling';
+      } else {
+        for (const target of this.moving) {
+          if (target.state !== 'standing') continue;
+          target.moveOnRoute(this.visualTime);
+          this.index(target);
+        }
+        const lastX = this.x;
+        const lastZ = this.z;
+        this.x = clamp(this.x + dx, -LIMIT, LIMIT);
+        this.z = clamp(this.z + dz, -LIMIT, LIMIT);
+        this.captureAlong(lastX, lastZ, dt);
+      }
+    }
+
+    for (let i = this.falling.length - 1; i >= 0; i--) {
+      const target = this.falling[i];
+      if (!target.updateFall(dt)) continue;
+      target.state = 'gone';
+      this.falling[i] = this.falling[this.falling.length - 1];
+      this.falling.pop();
+      this.mass += target.form.mass;
+      this.count++;
+      this.combo = this.time - this.lastSwallow <= 1.5 ? this.combo + 1 : 1;
+      const multiplier = this.combo >= 6 ? 1.5 : this.combo >= 3 ? 1.25 : 1;
+      this.score += Math.round(target.form.mass * 10 * multiplier);
+      this.lastSwallow = this.time;
+      this.lastTarget = target;
+      this.onCapture?.(target);
+    }
+    const goal = radiusFor(this.mass);
+    const oldDiameter = this.diameter;
+    this.radius += (goal - this.radius) * (1 - Math.exp(-12 * dt));
+    if (goal - this.radius < .002) this.radius = goal;
+    for (const kind of milestones) {
+      const diameter = types[kind].diameter;
+      if (oldDiameter < diameter && this.diameter >= diameter) {
+        this.lastUnlocked = kind;
+        this.pulse = 1;
+      }
+    }
+    if (this.phase === 'settling' && !this.falling.length) this.phase = 'results';
+  }
+
+  private index(target: Target) {
+    const cell = cellIndex(target.x) + cellIndex(target.z) * CELLS;
+    if (cell === target.cell) return;
+    this.remove(target);
+    target.cell = cell;
+    this.grid[cell].push(target);
+  }
+
+  private remove(target: Target) {
+    if (target.cell < 0) return;
+    const bucket = this.grid[target.cell];
+    const index = bucket.indexOf(target);
+    bucket[index] = bucket[bucket.length - 1];
+    bucket.pop();
+    target.cell = -1;
+  }
+
+  private captureAlong(ax: number, az: number, dt: number) {
+    const dx = this.x - ax;
+    const dz = this.z - az;
+    const lengthSquared = dx * dx + dz * dz;
+    const inverse = lengthSquared ? 1 / lengthSquared : 0;
+    const padding = this.radius + 5;
+    const minX = cellIndex(Math.min(ax, this.x) - padding);
+    const maxX = cellIndex(Math.max(ax, this.x) + padding);
+    const minZ = cellIndex(Math.min(az, this.z) - padding);
+    const maxZ = cellIndex(Math.max(az, this.z) + padding);
+    this.candidates.length = 0;
+    for (let z = minZ; z <= maxZ; z++) {
+      for (let x = minX; x <= maxX; x++) {
+        for (const target of this.grid[x + z * CELLS]) this.candidates.push(target);
+      }
+    }
+    const stamp = ++this.stamp;
+    const leanAmount = 1 - Math.exp(-22 * dt);
+    for (const target of this.candidates) {
+      const form = target.form;
+      if (this.diameter < form.diameter) continue;
+      const t = distanceOnSegment(target.x, target.z, ax, az, dx, dz, inverse);
+      const holeX = ax + dx * t;
+      const holeZ = az + dz * t;
+      const distance = Math.hypot(holeX - target.x, holeZ - target.z);
+      if (distance > this.radius + Math.max(form.width, form.length) * .35) continue;
+      target.stamp = stamp;
+      const forwardX = Math.sin(target.yaw) * form.length * .33;
+      const forwardZ = Math.cos(target.yaw) * form.length * .33;
+      const nearSupport = Math.min(
+        Math.hypot(holeX - target.x - forwardX, holeZ - target.z - forwardZ),
+        Math.hypot(holeX - target.x + forwardX, holeZ - target.z + forwardZ),
+      );
+      const building = form.mass >= 45;
+      const centerLimit = this.radius - (building ? Math.max(form.width, form.length) * .31 : 0);
+      if (nearSupport <= this.radius && distance <= centerLimit) {
+        this.remove(target);
+        target.startFall(holeX, holeZ, this.radius);
+        this.falling.push(target);
+        this.impact = Math.max(this.impact, form.mass >= 8 ? 1 : .68);
+      } else {
+        if (target.pitch === 0 && target.roll === 0) this.leaning.push(target);
+        target.tipToward(holeX, holeZ);
+        target.pitch += (target.tipPitch * .18 - target.pitch) * leanAmount;
+        target.roll += (target.tipRoll * .18 - target.roll) * leanAmount;
+      }
+    }
+    for (let i = this.leaning.length - 1; i >= 0; i--) {
+      const target = this.leaning[i];
+      if (target.state === 'standing' && target.stamp === stamp) continue;
+      if (target.state === 'standing') {
+        target.pitch *= 1 - leanAmount;
+        target.roll *= 1 - leanAmount;
+        if (Math.abs(target.pitch) + Math.abs(target.roll) > .002) continue;
+        target.pitch = target.roll = 0;
+      }
+      this.leaning[i] = this.leaning[this.leaning.length - 1];
+      this.leaning.pop();
+    }
+  }
+}

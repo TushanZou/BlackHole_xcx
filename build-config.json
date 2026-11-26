@@ -1,0 +1,16 @@
+{
+  "startScene": "ba914de2-f504-436d-b155-1a14b7b2c5df",
+  "overwriteProjectSettings": {
+    "includeModules": {
+      "physics-ammo": "off",
+      "physics-2d-box2d": "off",
+      "spine-3.8": "off",
+      "dragon-bones": "off",
+      "particle": "off",
+      "particle-2d": "off",
+      "terrain": "off",
+      "video": "off",
+      "webview": "off"
+    }
+  }
+}

@@ -1,0 +1,170 @@
+CCEffect %{
+  techniques:
+  - name: city
+    passes:
+    - vert: city-vs:vert
+      frag: city-fs:frag
+      rasterizerState:
+        cullMode: back
+      depthStencilState:
+        depthTest: true
+        depthWrite: true
+      properties:
+        hole: { value: [0, 0, 0.75, 0] }
+  - name: contact-shadows
+    passes:
+    - vert: shadow-vs:vert
+      frag: shadow-fs:frag
+      rasterizerState:
+        cullMode: back
+      depthStencilState:
+        depthTest: true
+        depthWrite: false
+      blendState:
+        targets:
+        - blend: true
+          blendSrc: src_alpha
+          blendDst: one_minus_src_alpha
+          blendDstAlpha: one_minus_src_alpha
+      properties:
+        hole: { value: [0, 0, 0.75, 0] }
+}%
+
+CCProgram city-vs %{
+  precision highp float;
+  #include <builtin/uniforms/cc-global>
+  #include <legacy/decode-base>
+  #include <legacy/local-batch>
+  in vec4 a_color;
+  out vec3 v_color;
+  out vec3 v_surface;
+  #if CITY_HOLE
+    out vec3 v_world;
+  #endif
+
+  vec4 vert () {
+    mat4 worldMatrix;
+    CCGetWorldMatrix(worldMatrix);
+    vec3 local = a_position;
+    #if CITY_WALK
+      float phase = cc_time.x * 12.0 + worldMatrix[3].x * 0.73 + worldMatrix[3].z * 0.31;
+      local.z += (a_color.a * 2.0 - 1.0) * 0.16 * sin(phase);
+    #endif
+    vec4 world = worldMatrix * vec4(local, 1.0);
+    #if CITY_HOLE
+      v_world = world.xyz;
+    #endif
+    #if CITY_GROUND
+      v_color = a_color.rgb;
+      v_surface = vec3(a_texCoord, 0.0);
+    #else
+      vec3 normal = normalize(mat3(worldMatrix) * a_normal);
+      vec3 sun = vec3(0.54, 0.75, -0.38);
+      float daylight = max(dot(normal, sun), 0.0);
+      vec3 fill = vec3(0.70, 0.75, 0.82);
+      v_color = a_color.rgb * (fill + vec3(0.40, 0.35, 0.27) * daylight);
+      float reflection = smoothstep(0.38, 0.92, dot(normal, vec3(0.62, 0.77, 0.14)));
+      v_surface = vec3(a_texCoord, reflection);
+    #endif
+    return cc_matViewProj * world;
+  }
+}%
+
+CCProgram city-fs %{
+  precision highp float;
+  in vec3 v_color;
+  in vec3 v_surface;
+  #if CITY_HOLE
+    in vec3 v_world;
+    uniform City {
+      vec4 hole;
+    };
+  #endif
+
+  vec4 frag () {
+    vec3 color = v_color;
+    #if CITY_GROUND
+      vec2 offset = v_world.xz - hole.xy;
+      float distanceSquared = dot(offset, offset);
+      if (distanceSquared < hole.z * hole.z) discard;
+      if (v_surface.x > 0.5) {
+        vec2 aggregate = floor(v_world.xz * 17.0);
+        float grain = fract(52.9829189 * fract(dot(aggregate, vec2(0.06711056, 0.00583715))));
+        color *= 0.961 + grain * 0.078;
+      }
+      float width = 0.025 + hole.z * 0.017;
+      float outerWidth = width * 3.2 + hole.w * 0.13;
+      float outerRadius = hole.z + outerWidth;
+      if (distanceSquared >= outerRadius * outerRadius) return vec4(color, 1.0);
+      float edge = sqrt(distanceSquared) - hole.z;
+      float rim = 1.0 - smoothstep(0.0, width, edge);
+      float outer = 1.0 - smoothstep(width, outerWidth, edge);
+      vec3 shaded = color * (1.0 - outer * 0.26);
+      vec3 accent = mix(vec3(0.40, 0.82, 0.72), vec3(0.94, 1.0, 0.81), hole.w);
+      float glow = rim * mix(0.67, 0.96, hole.w) + outer * hole.w * 0.13;
+      return vec4(mix(shaded, accent, min(glow, 1.0)), 1.0);
+    #else
+      if (v_surface.x > 2.5) {
+        float gradient = smoothstep(0.05, 0.98, v_surface.y);
+        vec3 sky = mix(vec3(0.46, 0.67, 0.80), vec3(0.68, 0.82, 0.91), v_surface.z);
+        color = mix(color * vec3(0.80, 0.93, 1.06), sky, 0.14 + 0.46 * gradient);
+      } else if (v_surface.x > 1.5) {
+        float sheen = (0.06 + 0.20 * v_surface.z) * (0.38 + 0.62 * v_surface.y);
+        color = mix(color, vec3(1.0, 0.96, 0.86), sheen);
+      }
+      #if CITY_CLIP
+        if (v_world.y < -0.024) {
+          // Intersect the orthographic view ray with the street plane.
+          vec2 offset = v_world.xz - v_world.y * vec2(12.0, 16.0) / 18.0 - hole.xy;
+          if (dot(offset, offset) >= hole.z * hole.z) discard;
+          return vec4(color * mix(0.49, 0.80, exp(v_world.y * 0.45)), 1.0);
+        }
+      #endif
+      return vec4(color, 1.0);
+    #endif
+  }
+}%
+
+CCProgram shadow-vs %{
+  precision highp float;
+  #include <builtin/uniforms/cc-global>
+  #include <legacy/decode-base>
+  #include <legacy/local-batch>
+  in vec4 a_color;
+  out vec2 v_uv;
+  out vec2 v_shape;
+  out vec2 v_ground;
+
+  vec4 vert () {
+    mat4 worldMatrix;
+    CCGetWorldMatrix(worldMatrix);
+    vec4 world = worldMatrix * vec4(a_position, 1.0);
+    v_ground = world.xz;
+    v_uv = a_texCoord;
+    v_shape = a_color.ra;
+    return cc_matViewProj * world;
+  }
+}%
+
+CCProgram shadow-fs %{
+  precision highp float;
+  in vec2 v_uv;
+  in vec2 v_shape;
+  in vec2 v_ground;
+  uniform CityShadow {
+    vec4 hole;
+  };
+
+  vec4 frag () {
+    vec2 offset = v_ground - hole.xy;
+    float distanceSquared = dot(offset, offset);
+    float outerRadius = hole.z + 0.07 + 0.018 * hole.z;
+    if (distanceSquared <= hole.z * hole.z) discard;
+    float rimMask = smoothstep(hole.z * hole.z, outerRadius * outerRadius, distanceSquared);
+    vec2 p = abs(v_uv);
+    float roundedBox = max(p.x, p.y) + min(p.x, p.y) * 0.22;
+    float shape = mix(length(p), roundedBox, v_shape.x);
+    float alpha = (1.0 - smoothstep(0.46, 1.0, shape)) * v_shape.y * rimMask;
+    return vec4(0.14, 0.19, 0.23, alpha);
+  }
+}%

@@ -1,0 +1,495 @@
+const assert = require('node:assert/strict');
+const test = require('node:test');
+const vm = require('node:vm');
+const { patchWindowAdapter } = require('../tools/cocos-wechat-window-cache.cjs');
+const { LIMIT, MAX_DIAMETER, ROUND_SECONDS, Target, World, radiusFor, types } = require('../game-src/scripts/World.ts');
+const { DirectionControl, movementStep, MOVE_SPEED, MOVE_VECTORS, GROUND_UP_SCALE } = require('../game-src/scripts/DirectionControl.ts');
+const { CityStressTest, MotionProbe } = require('../game-src/scripts/Performance.ts');
+const { createSpawns, Geometry, groundGeometry, modelGeometry } = require('../game-src/scripts/City.ts');
+const { CityShadows } = require('../game-src/scripts/CityShadows.ts');
+
+const dt = 1 / 60;
+
+test('Cocos WeChat input reads native window metrics once per refresh', () => {
+  const engine = '0,engineApi.getSafeArea=function(){var w=engineApi.getWindowInfo();return w.safeArea};';
+  const patched = patchWindowAdapter(engine);
+  assert.equal(patchWindowAdapter(patched), patched);
+  let calls = 0;
+  let clock = 500;
+  let width = 390;
+  const listeners = {};
+  const native = {
+    getWindowInfo() {
+      assert.equal(this, adapter);
+      calls++;
+      return { windowWidth: width, pixelRatio: 3, safeArea: { left: 0 } };
+    },
+  };
+  const adapter = {
+    getWindowInfo: native.getWindowInfo,
+    onWindowResize(handler) { listeners.resize = handler; },
+    onShow(handler) { listeners.show = handler; },
+  };
+  vm.runInNewContext(patched, { engineApi: adapter, Date: { now: () => clock } });
+  for (let event = 0; event < 587; event++) {
+    assert.equal(adapter.getWindowInfo().windowWidth, 390);
+    assert.equal(adapter.getWindowInfo().pixelRatio, 3);
+    assert.equal(adapter.getWindowInfo().pixelRatio, 3);
+  }
+  assert.equal(calls, 1);
+  width = 430;
+  listeners.resize();
+  assert.equal(adapter.getWindowInfo().windowWidth, 430);
+  listeners.show();
+  assert.equal(adapter.getSafeArea().left, 0);
+  clock += 1000;
+  assert.equal(adapter.getWindowInfo().windowWidth, 430);
+  assert.equal(calls, 4);
+  assert.notEqual(adapter.getWindowInfo, native.getWindowInfo);
+});
+
+test('movement probe reports comparable stages and separates frame intervals from input gaps', () => {
+  const automatic = new MotionProbe('auto', 100);
+  let clock = 100;
+  for (const [stage, pixels, interval] of [['idle', 900000, 16], ['autoPan', 900000, 34], ['lowResolutionPan', 300000, 16]]) {
+    assert.equal(automatic.stage, stage);
+    while (automatic.stage === stage) {
+      clock += interval;
+      automatic.record(clock, 2, pixels, 42, 0);
+    }
+  }
+  assert.equal(automatic.finished, true);
+  assert.deepEqual(automatic.results.map(result => result.p95), [16, 34, 16]);
+  assert.deepEqual(automatic.results.map(result => result.scenePixels), [900000, 900000, 300000]);
+  assert.equal(automatic.results[0].updateP95, 2);
+
+  const manual = new MotionProbe('drag', 100);
+  manual.record(500, 1, 900000, 42, 0);
+  assert.equal(manual.elapsed(500), 0);
+  manual.touch(1000);
+  manual.touch(1033);
+  manual.releaseTouch();
+  manual.touch(1500);
+  manual.touch(1533);
+  for (let frame = 0; frame <= 375; frame++) {
+    manual.record(1000 + frame * 16, 3, 900000, 42, 1, true, frame % 3 !== 0);
+  }
+  assert.equal(manual.finished, true);
+  assert.equal(manual.results[0].moveEvents, 4);
+  assert.equal(manual.results[0].inputGapP95, 33);
+  assert.equal(manual.results[0].p95, 16);
+  assert.equal(manual.results[0].heldFramesWithoutMotion, 125);
+});
+
+test('360-degree input follows the screen angle at a fixed ground speed', () => {
+  const control = new DirectionControl();
+  const movement = { x: 0, z: 0 };
+  control.begin(100, 200);
+  control.point(111, 199);
+  assert.deepEqual(control.direction, { x: 0, z: 0 });
+
+  for (const degrees of [-165, -110, -45, 0, 26, 45, 90, 127, 170]) {
+    const angle = degrees * Math.PI / 180;
+    const x = Math.cos(angle);
+    const y = Math.sin(angle);
+    control.point(100 + 15 * x, 200 + 15 * y);
+    const first = { ...control.direction };
+    control.point(100 + 140 * x, 200 + 140 * y);
+    const projectedX = .8 * first.x - .6 * first.z;
+    const projectedY = (-.6 * first.x - .8 * first.z) / GROUND_UP_SCALE;
+    assert.ok(Math.abs(projectedX * y - projectedY * x) < 1e-9);
+    assert.ok(projectedX * x + projectedY * y > 0);
+    assert.ok(Math.hypot(first.x - control.direction.x, first.z - control.direction.z) < 1e-9);
+    for (let frame = 0; frame < 30; frame++) {
+      movementStep(control.direction, dt, movement);
+      assert.ok(Math.abs(Math.hypot(movement.x, movement.z) - MOVE_SPEED * dt) < 1e-9);
+    }
+  }
+
+  control.point(104, 206);
+  assert.deepEqual(control.direction, { x: 0, z: 0 });
+  control.point(60, 202);
+  control.stop();
+  movementStep(control.direction, dt, movement);
+  assert.deepEqual(movement, { x: 0, z: 0 });
+  control.begin(10, 20);
+  assert.deepEqual(control.direction, { x: 0, z: 0 });
+});
+function step(world, seconds) {
+  for (let i = 0; i < Math.ceil(seconds / dt); i++) world.step(dt);
+}
+function visit(world, x, z) {
+  const movement = { x: 0, z: 0 };
+  for (const [positive, negative] of [['right', 'left'], ['up', 'down']]) {
+    const axis = MOVE_VECTORS[positive];
+    const signedDistance = () => (x - world.x) * axis.x + (z - world.z) * axis.z;
+    for (let i = 0; i < 650; i++) {
+      const distance = signedDistance();
+      if (Math.abs(distance) <= MOVE_SPEED * dt / 2) break;
+      movementStep(MOVE_VECTORS[distance > 0 ? positive : negative], dt, movement);
+      world.step(dt, movement.x, movement.z);
+    }
+  }
+  step(world, .55);
+}
+
+test('growth keeps the existing unlock thresholds and caps at 22.5 m', () => {
+  for (const [mass, needed] of [[20, 3], [67, 5], [146, 7.2], [453, 12.5]]) {
+    assert.ok(radiusFor(mass) * 2 >= needed);
+    assert.ok(radiusFor(mass - 1) * 2 < needed);
+  }
+  assert.equal(MAX_DIAMETER, 22.5);
+  assert.ok(radiusFor(1482) * 2 < MAX_DIAMETER);
+  assert.equal(radiusFor(1483) * 2, MAX_DIAMETER);
+  assert.equal(radiusFor(5000) * 2, MAX_DIAMETER);
+  const basePlane = groundGeometry().positions.slice(0, 12);
+  assert.ok(Math.abs(basePlane[0]) >= LIMIT + MAX_DIAMETER / 2);
+  assert.ok(Math.abs(basePlane[2]) >= LIMIT + MAX_DIAMETER / 2);
+});
+
+test('a round remains playable until the three-minute countdown expires', () => {
+  const w = new World([{ kind: 'box', x: -4, z: 9, yaw: 0, color: 0 }]);
+  assert.equal(ROUND_SECONDS, 180);
+  assert.equal(w.remaining, 180);
+  w.start();
+  step(w, 120);
+  assert.equal(w.phase, 'running');
+  assert.equal(w.targets[0].state, 'standing');
+  w.step(dt, 5, 0);
+  step(w, 1);
+  assert.equal(w.score, 10);
+  assert.equal(w.targets[0].state, 'gone');
+  step(w, 58);
+  w.step(dt, 1, 0);
+  assert.equal(w.phase, 'running');
+  assert.equal(w.x, -3);
+  w.step(1, 5, 0);
+  assert.equal(w.remaining, 0);
+  assert.equal(w.phase, 'results');
+  assert.equal(w.x, -3);
+  w.reset();
+  assert.equal(w.remaining, 180);
+});
+
+test('a fast sweep captures each small item once and leaves the unsuitable car', () => {
+  const w = new World([
+    { kind: 'box', x: -8, z: 9, yaw: 0, color: 1 },
+    { kind: 'person', x: -7, z: 9, yaw: 0, color: 1 },
+    { kind: 'car', x: -6, z: 9, yaw: 0, color: 1 },
+  ]);
+  w.start();
+  w.step(dt, 5, 0);
+  assert.equal(w.activeFalls, 2);
+  assert.equal(w.targets[2].state, 'standing');
+  assert.equal(w.score, 0);
+  step(w, 1);
+  assert.equal(w.mass, 4);
+  assert.equal(w.count, 2);
+  assert.equal(w.score, 40);
+  step(w, 2);
+  assert.equal(w.score, 40);
+  w.reset();
+  assert.equal(w.count, 0);
+  assert.ok(w.targets.every(target => target.state === 'standing'));
+});
+
+test('pause freezes the countdown and falling objects still score at the end', () => {
+  const w = new World([
+    { kind: 'bus', x: -9, z: 10.5, yaw: 0, color: 1 },
+    { kind: 'car', x: -2, z: 9, yaw: 0, color: 1 },
+  ]);
+  w.mass = 100;
+  w.radius = radiusFor(w.mass);
+  w.start();
+  w.step(dt);
+  const bus = w.targets[0];
+  assert.equal(bus.state, 'falling');
+  step(w, .1);
+  assert.ok(bus.pitch < -.3 && bus.y < 0);
+  w.pause();
+  const time = w.time;
+  const height = bus.y;
+  step(w, 4);
+  assert.equal(w.time, time);
+  assert.equal(bus.y, height);
+  w.resume();
+  assert.equal(w.phase, 'running');
+  w.time = ROUND_SECONDS - dt / 2;
+  w.step(dt, 7, 0);
+  assert.equal(w.phase, 'settling');
+  assert.equal(w.x, -9);
+  assert.equal(w.targets[1].state, 'standing');
+  step(w, 1);
+  assert.equal(w.phase, 'results');
+  assert.equal(w.count, 1);
+  assert.equal(w.mass, 118);
+  assert.equal(w.score, 180);
+});
+
+test('objects tip and descend at the contact edge without following the centre', () => {
+  const car = new Target({ kind: 'car', x: 0, z: 3.8, yaw: 0, color: 0 });
+  car.startFall(0, 0, 4);
+  const entry = car.fallZ;
+  assert.ok(entry > 3 && entry < 4);
+  const done = car.updateFall(.20);
+  assert.equal(done, false);
+  assert.ok(car.pitch < -.5 && car.y < 0);
+  assert.ok(Math.abs(car.z - entry) < .025);
+
+  const box = new Target({ kind: 'box', x: .2, z: .1, yaw: 0, color: 0 });
+  box.startFall(0, 0, 4);
+  box.updateFall(.12);
+  assert.ok(Math.abs(box.x - .2) + Math.abs(box.z - .1) < 1e-9);
+  assert.ok(box.y < 0);
+});
+
+test('a car casts a soft ground shadow that separates during the tip and fades on descent', () => {
+  const world = new World([{ kind: 'car', x: -9, z: 10.25, yaw: 0, color: 0 }]);
+  const car = world.targets[0];
+  const shadows = new CityShadows(1);
+  const sample = () => {
+    shadows.count = 0;
+    shadows.add(car);
+    const { positions, colors, indices16 } = shadows.geometry();
+    return {
+      offsetX: (positions[0] + positions[6]) / 2 - car.x,
+      height: positions[1],
+      opacity: colors[3],
+      indices: indices16.length,
+    };
+  };
+
+  const parked = sample();
+  assert.equal(parked.indices, 6);
+  assert.ok(parked.offsetX < 0 && parked.opacity > 0);
+  world.mass = 100;
+  world.radius = radiusFor(world.mass);
+  world.start();
+  world.step(dt);
+  assert.equal(car.state, 'falling');
+  assert.equal(world.impact, 1);
+  assert.equal(world.score, 0);
+  step(world, .08);
+  const tipping = sample();
+  assert.equal(tipping.height, parked.height);
+  assert.ok(tipping.offsetX < parked.offsetX);
+  assert.ok(tipping.opacity < parked.opacity && tipping.opacity > 0);
+  assert.ok(world.impact < 1);
+
+  step(world, .26);
+  assert.equal(car.state, 'falling');
+  assert.equal(sample().indices, 0);
+  step(world, .1);
+  assert.equal(car.state, 'gone');
+  assert.equal(sample().indices, 0);
+});
+
+test('street props are size-gated and fall from the edge as a single target', () => {
+  const spawns = createSpawns();
+  for (const kind of ['tree', 'trafficLight', 'stall', 'shelter', 'bench', 'lamp', 'planter',
+    'parkingSign', 'swing', 'basketballHoop', 'marketStall', 'fuelPump', 'fuelCanopy', 'fountain', 'monument', 'van',
+    'bollard', 'crate', 'barrel', 'bicycle', 'slide', 'greenhouse', 'container', 'parcel', 'flowerpot',
+    'recyclingBin', 'shoppingCart', 'scooter', 'trafficBarrier', 'picnicTable', 'gazebo']) {
+    const props = spawns.filter(spawn => spawn.kind === kind);
+    assert.ok(props.length, kind + ' must be placed in the city');
+    for (const spawn of props) {
+      const world = new World([spawn]);
+      const target = world.targets[0];
+      const form = types[kind];
+      world.x = spawn.x;
+      world.z = spawn.z;
+      world.start();
+      world.radius = form.diameter / 2 - .01;
+      world.step(dt);
+      assert.equal(target.state, 'standing');
+
+      world.mass = Math.max(0, Math.ceil(((form.diameter / 2) ** 2 - radiusFor(0) ** 2) / .085));
+      world.radius = radiusFor(world.mass);
+      world.x -= Math.sin(spawn.yaw) * world.radius * .95;
+      world.z -= Math.cos(spawn.yaw) * world.radius * .95;
+      world.step(dt);
+      assert.equal(target.state, 'falling');
+      const entryDistance = Math.hypot(target.fallX - world.x, target.fallZ - world.z);
+      assert.ok(entryDistance > world.radius / 2 && entryDistance < world.radius);
+      step(world, 1);
+      assert.equal(target.state, 'gone');
+      assert.equal(world.count, 1);
+      assert.equal(world.score, form.mass * 10);
+
+      world.reset();
+      assert.equal(target.state, 'standing');
+      assert.equal(target.x, spawn.x);
+      assert.equal(target.z, spawn.z);
+    }
+  }
+});
+
+test('the 200 m map has six through roads and more objects in every quarter', () => {
+  assert.equal(LIMIT * 2, 200);
+  const { positions, uvs, indices } = groundGeometry();
+  const streets = [new Set(), new Set()];
+  for (let i = 0; i < indices.length; i += 3) {
+    const triangle = indices.slice(i, i+3);
+    if (uvs[triangle[0]*2] !== 1 || positions[triangle[0]*3+1] > 0) continue;
+    const xs = triangle.map(vertex => positions[vertex*3]);
+    const zs = triangle.map(vertex => positions[vertex*3+2]);
+    if (Math.max(...zs) - Math.min(...zs) >= LIMIT*2) streets[0].add((Math.max(...xs)+Math.min(...xs))/2);
+    if (Math.max(...xs) - Math.min(...xs) >= LIMIT*2) streets[1].add((Math.max(...zs)+Math.min(...zs))/2);
+  }
+  for (const axis of streets) assert.deepEqual([...axis].sort((a, b) => a-b), [-26,0,26]);
+
+  const spawns = createSpawns();
+  assert.ok(spawns.length >= 2500);
+  const quarters = Array.from({ length: 4 }, () => []);
+  for (const spawn of spawns) {
+    assert.ok(Math.abs(spawn.x) <= LIMIT && Math.abs(spawn.z) <= LIMIT);
+    const column = spawn.x < 0 ? 0 : 1;
+    const row = spawn.z < 0 ? 0 : 1;
+    quarters[row*2 + column].push(spawn);
+    if (spawn.route) {
+      const { length, yaw } = spawn.route;
+      assert.ok(Math.abs(spawn.x + Math.sin(yaw) * length) <= LIMIT);
+      assert.ok(Math.abs(spawn.z + Math.cos(yaw) * length) <= LIMIT);
+    }
+  }
+  for (const quarter of quarters) {
+    assert.ok(quarter.length >= 500);
+    assert.ok(quarter.filter(spawn => spawn.kind === 'car' && spawn.route).length >= 8);
+    assert.ok(new Set(quarter.map(spawn => spawn.kind)).size >= 35);
+  }
+  for (const kind of ['apartment','townHall','basketballHoop','marketStall','fuelPump','shelter','swing','fountain',
+    'greenhouse','container','slide','bicycle','shoppingCart','gazebo']) {
+    assert.ok(spawns.some(spawn => spawn.kind === kind), kind);
+  }
+});
+
+test('the west residential compound connects housing, parked cars and playgrounds with one path', () => {
+  const spawns = createSpawns().filter(spawn => spawn.x > -84 && spawn.x < -29 && spawn.z > 5 && spawn.z < 23);
+  assert.ok(spawns.some(spawn => spawn.kind === 'apartment' && spawn.x < -66));
+  assert.ok(spawns.some(spawn => spawn.kind === 'car' && !spawn.route && spawn.x > -66 && spawn.x < -48));
+  assert.ok(spawns.some(spawn => spawn.kind === 'gazebo' && spawn.x > -48));
+  assert.ok(spawns.some(spawn => spawn.kind === 'slide' && spawn.x > -48));
+
+  const { positions, uvs, indices } = groundGeometry();
+  let sharedPath = false;
+  for (let i = 0; i < indices.length; i += 3) {
+    const triangle = indices.slice(i, i+3);
+    if (uvs[triangle[0]*2] !== 0 || positions[triangle[0]*3+1] !== .012) continue;
+    const xs = triangle.map(vertex => positions[vertex*3]);
+    const zs = triangle.map(vertex => positions[vertex*3+2]);
+    if (Math.min(...xs) < -83.5 && Math.max(...xs) > -29.5 &&
+        Math.min(...zs) > 19 && Math.max(...zs) < 23) sharedPath = true;
+  }
+  assert.ok(sharedPath);
+});
+
+test('the map allows edge-of-map swallowing and a full town hall capture', () => {
+  const w = new World(createSpawns());
+  const townHall = w.targets.find(target => target.spawn.kind === 'townHall' && target.x > 50);
+  w.x = townHall.x;
+  w.z = townHall.z;
+  w.start();
+  step(w, .1);
+  assert.equal(townHall.state, 'standing');
+  w.reset('maximum');
+  w.x = townHall.x;
+  w.z = townHall.z;
+  w.start();
+  step(w, .7);
+  assert.equal(townHall.state, 'gone');
+  const edgeCar = w.targets.find(target => target.spawn.kind === 'car' && target.x > 93);
+  w.x = LIMIT;
+  w.z = edgeCar.z;
+  step(w, .5);
+  assert.equal(edgeCar.state, 'gone');
+});
+
+test('the 15-second stress route turns repeatedly while vehicles and buildings fall together', () => {
+  const world = new World(createSpawns());
+  const stress = new CityStressTest(world, 0);
+  assert.equal(world.diameter, MAX_DIAMETER);
+  assert.equal(world.phase, 'ready');
+  for (let frame = 0; frame <= 970 && !stress.finished; frame++) {
+    const time = frame * dt * 1000;
+    stress.move(world, time, dt);
+    stress.record(world, time, 1, 110);
+  }
+  assert.equal(stress.finished, true);
+  assert.ok(world.x > 50);
+  assert.equal(world.diameter, MAX_DIAMETER);
+  const result = stress.summary(world, 900000);
+  assert.equal(result.durationSeconds, 15);
+  assert.ok(result.frames >= 895);
+  assert.ok(result.turns >= 8);
+  assert.ok(result.mixedFrames > 15);
+  assert.ok(result.peakFalls >= 5);
+  assert.ok(result.swallowed >= 40);
+});
+
+test('real street layout supports separate west and east routes to a landmark', () => {
+  const routes = [
+    [[-12,2.2],[-15.3,2.2],[-18.6,2.2],[-19.4,4.45],[-5,2.3],[2.65,12],
+      [-3.1,13],[-3.1,17.1],[-3.1,21.1],[-9,16.5],[-16,17.5],[-9,-8.9],
+      [-16.9,-8.9],[-16.7,-17.6],[-20,-28.2],[-9,-28.2],[-17.5,-34.5]],
+    [[-3.1,9],[-3.1,13],[-3.1,17.1],[-3.1,21.1],[2.65,12],[-5,2.3],
+      [9,28.2],[16.3,28.2],[23.6,28.2],[9.5,9.75],[16.7,9.75],
+      [9.4,-9.3],[16.7,-9.3],[9.8,-18.4],[16,17.8],[17.7,-17.7]],
+  ];
+  for (const route of routes) {
+    const w = new World(createSpawns());
+    const initialBuilding = w.targets.find(target => target.spawn.kind === 'shop');
+    w.start();
+    visit(w, -14.8, 9);
+    visit(w, -8.4, 10.5);
+    visit(w, -15.2, 12.1);
+    visit(w, -8.8, 13.8);
+    assert.equal(initialBuilding.state, 'standing');
+    assert.ok(w.mass >= 25);
+    for (const [x, z] of route) visit(w, x, z);
+    assert.ok(w.targets.some(target => target.spawn.kind === 'car' && target.state === 'gone'));
+    assert.ok(w.targets.some(target => target.spawn.kind === 'bus' && target.state === 'gone'));
+    assert.ok(w.targets.some(target => target.spawn.kind === 'shop' && target.state === 'gone'));
+    assert.ok(w.targets.some(target => target.spawn.kind === 'tower' && target.state === 'gone'),
+      `route ended with mass ${w.mass} and diameter ${w.diameter.toFixed(2)}`);
+    for (const target of w.targets) {
+      if (w.diameter >= MAX_DIAMETER) break;
+      if (target.state === 'standing' && target.form.mass >= 45) visit(w, target.x, target.z);
+    }
+    assert.equal(w.diameter, MAX_DIAMETER);
+  }
+});
+
+test('all generated geometry is indexed within its vertex and color buffers', () => {
+  const meshes = [groundGeometry()];
+  const variants = new Map(createSpawns().map(spawn => [`${spawn.kind}-${spawn.color}`, spawn]));
+  for (const { kind, color } of variants.values()) meshes.push(modelGeometry(kind, color));
+  for (const mesh of meshes) {
+    const vertices = mesh.positions.length / 3;
+    assert.ok(vertices > 0 && mesh.indices.length > 0 && vertices < 65536);
+    assert.equal(mesh.colors.length, vertices * 4);
+    assert.equal(mesh.uvs.length, vertices * 2);
+    assert.equal(mesh.normals.length, mesh.positions.length);
+    for (let i = 0; i < mesh.normals.length; i += 3) {
+      assert.ok(Math.abs(Math.hypot(mesh.normals[i], mesh.normals[i+1], mesh.normals[i+2]) - 1) < 1e-8);
+    }
+    assert.ok(mesh.indices.every(index => index >= 0 && index < vertices));
+  }
+});
+
+test('ground and box surfaces face outwards with back-face culling enabled', () => {
+  function triangles(mesh, check) {
+    const { positions, indices } = mesh;
+    for (let i = 0; i < indices.length; i += 3) {
+      const vertices = indices.slice(i, i + 3).map(j => positions.slice(j * 3, j * 3 + 3));
+      const [a, b, c] = vertices;
+      const u = b.map((v, j) => v - a[j]);
+      const v = c.map((v, j) => v - a[j]);
+      const normal = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+      check(a, normal);
+    }
+  }
+  triangles(groundGeometry(), (_, normal) => assert.ok(normal[1] > 0));
+  const box = new Geometry();
+  box.box(0, 0, 0, 2, 2, 2, 0xcccccc);
+  triangles(box.data, (a, n) => assert.ok(a[0] * n[0] + (a[1] - 1) * n[1] + a[2] * n[2] > 0));
+});

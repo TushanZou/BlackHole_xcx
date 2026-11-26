@@ -1,0 +1,8 @@
+{
+  "name": "old-town-hole",
+  "uuid": "70c87897-b691-4bb8-9a2e-0948b0b355bc",
+  "version": "3.8.8",
+  "creator": { "version": "3.8.8" },
+  "private": true,
+  "scripts": { "test": "node --test tests/world.test.cjs" }
+}
