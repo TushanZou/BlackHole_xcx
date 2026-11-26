@@ -35,5 +35,8 @@ if ($process.ExitCode -ne 36) {
     throw "Creator build exited with code $($process.ExitCode). See $log"
 }
 
+& node (Join-Path $PSScriptRoot 'export-map-previews.cjs')
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
 & node (Join-Path $PSScriptRoot 'publish-wechat.cjs')
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -7,6 +7,7 @@
     "minified": true,
     "newFeature": false,
     "enhance": true,
+    "scriptsEnable": true,
     "useIsolateContext": true,
     "ignoreDevUnusedFiles": false,
     "ignoreUploadUnusedFiles": false
@@ -34,10 +35,20 @@
     }
   },
   "simulatorPluginLibVersion": {},
+  "scripts": {
+    "beforeCompile": "node tools/export-map-previews.cjs"
+  },
+  "watchOptions": {
+    "ignore": ["map-previews/**"]
+  },
   "packOptions": {
     "ignore": [
       {
         "value": "build",
+        "type": "folder"
+      },
+      {
+        "value": "map-previews",
         "type": "folder"
       },
       {

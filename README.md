@@ -2,6 +2,8 @@
 
 ## 微信开发者工具
 
+从 Git 新检出项目后，先运行下方的构建命令生成微信运行包，再导入开发者工具。
+
 项目目录选择本目录 `D:\OneDrive\NotNot\XCX\BlackHole`。如果当前窗口已经打开本目录，使用「项目 → 重新打开此项目」，再点击「编译」。根目录的 `game.js` 是 Cocos 生成的微信小游戏入口。
 
 普通对局每局 3 分钟，黑洞最大直径为 22.5 米。倒计时归零后自动结算分数。
@@ -21,6 +23,7 @@
 - [GAME_DESIGN.md](GAME_DESIGN.md) 记录玩法、成长数值和真机验收标准。
 - `game-src/` 存放 Cocos 场景、TypeScript、材质和音效。
 - `assets/`、`cocos-js/`、`src/` 和根目录的运行入口由构建脚本更新。
+- `map-previews/` 保存每张地图的全图 PNG。图片和生成的微信运行包保存在本机。
 
 用 Node.js 24 运行 `npm test`，检查成长门槛、计分、暂停和吞噬路线，包含十个主题从开局到最大洞口的验证。
 
@@ -31,5 +34,11 @@
 ```
 
 脚本在 `build/creator/` 生成 Creator 工程，然后构建微信小游戏，把运行文件同步到本目录。需要用 Cocos 编辑器预览时，打开生成的 `build/creator/` 工程。场景或资源修改完成后，将该工程的 `assets/` 中修改过的资源和对应的 `.meta` 文件保存回 `game-src/`，下一次构建会从这里取源码。
+
+### 自动导出全图 PNG
+
+Cocos 构建和微信开发者工具的「编译」按钮都会调用导图脚本，使用游戏源码绘制开局全图和每种可吞目标的图例。微信开发者工具的「启用自定义处理命令」由项目配置打开。地图数据没有变化时会校验并复用现有 PNG，缺少的图片会自动补齐。
+
+导图使用 Node.js 24、Python 3、Pillow 和 NumPy。依赖可用 `python -m pip install pillow numpy` 安装。Windows 默认使用微软雅黑，其他系统可将 `BLACKHOLE_MAP_FONT` 指向本机中文字体。单独更新图片可运行 `npm run maps:png`。
 
 同步 Cocos Creator 3.8.8 的微信包时，脚本会为引擎的微信适配层缓存窗口信息。窗口变化或重新进入前台时会刷新缓存。[Cocos 问题记录](https://github.com/cocos/cocos4/issues/117)

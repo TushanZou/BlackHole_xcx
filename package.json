@@ -4,5 +4,8 @@
   "version": "3.8.8",
   "creator": { "version": "3.8.8" },
   "private": true,
-  "scripts": { "test": "node --test tests/world.test.cjs" }
+  "scripts": {
+    "test": "node --test tests/world.test.cjs",
+    "maps:png": "node tools/export-map-previews.cjs"
+  }
 }
