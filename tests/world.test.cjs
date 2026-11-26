@@ -7,6 +7,19 @@ const { DirectionControl, movementStep, MOVE_SPEED, MOVE_VECTORS, GROUND_UP_SCAL
 const { CityStressTest, MotionProbe } = require('../game-src/scripts/Performance.ts');
 const { createSpawns, Geometry, groundGeometry, modelGeometry } = require('../game-src/scripts/City.ts');
 const { CityShadows } = require('../game-src/scripts/CityShadows.ts');
+const { MAP_CHOICES, THEMES, mapScoreKey, themeSpawns } = require('../game-src/scripts/ThemeMaps.ts');
+
+// The editor resolves extensionless TypeScript imports; mirror that for the geometry module.
+const resolveGeometry = require('node:module').registerHooks({
+  resolve(specifier, context, next) {
+    if (context.parentURL?.endsWith('/ThemeGeometry.ts') && (specifier === './City' || specifier === './ThemeMaps')) {
+      return next(specifier + '.ts', context);
+    }
+    return next(specifier, context);
+  }
+});
+const { themeGround, sceneryGeometry } = require('../game-src/scripts/ThemeGeometry.ts');
+resolveGeometry.deregister();
 
 const dt = 1 / 60;
 
@@ -461,6 +474,10 @@ test('real street layout supports separate west and east routes to a landmark', 
 
 test('all generated geometry is indexed within its vertex and color buffers', () => {
   const meshes = [groundGeometry()];
+  for (const theme of THEMES) {
+    meshes.push(themeGround(theme));
+    for (const prop of theme.props) meshes.push(sceneryGeometry(prop));
+  }
   const variants = new Map(createSpawns().map(spawn => [`${spawn.kind}-${spawn.color}`, spawn]));
   for (const { kind, color } of variants.values()) meshes.push(modelGeometry(kind, color));
   for (const mesh of meshes) {
@@ -473,6 +490,59 @@ test('all generated geometry is indexed within its vertex and color buffers', ()
       assert.ok(Math.abs(Math.hypot(mesh.normals[i], mesh.normals[i+1], mesh.normals[i+2]) - 1) < 1e-8);
     }
     assert.ok(mesh.indices.every(index => index >= 0 && index < vertices));
+  }
+});
+
+test('ten themed maps have distinct layouts, local records and complete prop sets', () => {
+  assert.equal(MAP_CHOICES.length, 11);
+  assert.equal(new Set(MAP_CHOICES.map(map => map.id)).size, 11);
+  assert.equal(new Set(MAP_CHOICES.map(map => mapScoreKey(map.id))).size, 11);
+  assert.equal(mapScoreKey('town'), 'old-town-hole.score.v1');
+  assert.equal(new Set(THEMES.map(theme => theme.rows.join('/'))).size, 10);
+  for (const theme of THEMES) {
+    assert.equal(theme.rows.length, 7, theme.name);
+    assert.ok(theme.rows.every(row => row.length === 7 && /^[abs~*]+$/.test(row)), theme.name);
+    assert.equal(theme.rows[3][3], 's', theme.name);
+    const spawns = themeSpawns(theme);
+    assert.ok(spawns.length > 2000, theme.name);
+    assert.equal(new Set(spawns.map(spawn => spawn.scenery.id)).size, 7, theme.name);
+    assert.ok(spawns.every(({x,z}) => Math.abs(x) <= LIMIT && Math.abs(z) <= LIMIT), theme.name);
+    const base = themeGround(theme).positions;
+    assert.ok(Math.abs(base[0]) >= LIMIT + MAX_DIAMETER/2, theme.name);
+  }
+});
+
+test('all themed maps progress from small finds to a landmark and the cap within one round', () => {
+  for (const theme of THEMES) {
+    const world = new World(themeSpawns(theme), theme.props);
+    const landmark = world.targets.filter(target => target.form === theme.props[6])
+      .sort((a,b) => Math.hypot(a.x,a.z)-Math.hypot(b.x,b.z))[0];
+    assert.equal(world.nextMilestone, theme.props[2]);
+    world.start();
+    for (const z of [9.56,10.42,11.28]) {
+      visit(world,-8.7,z);
+      visit(world,-1.33,z);
+    }
+    assert.ok(world.count >= 30 && world.diameter >= 2.35, theme.name);
+    for (const [x,z] of [[-28,0],[0,0],[28,0],[-28,28],[0,28],[28,28],[-28,-28],[0,-28],[28,-28]]) {
+      for (const offset of [-8,0,8]) {
+        visit(world,x-9,z+offset);
+        visit(world,x+9,z+offset);
+      }
+      if (world.diameter >= 14.6) break;
+    }
+    assert.ok(world.diameter >= 14.6, theme.name);
+    visit(world,landmark.x,landmark.z);
+    assert.equal(landmark.state, 'gone', theme.name);
+    for (const target of world.targets) {
+      if (world.diameter === MAX_DIAMETER) break;
+      if (target.state === 'standing' && target.form.mass >= 40) visit(world,target.x,target.z);
+    }
+    assert.equal(world.diameter, MAX_DIAMETER, theme.name);
+    assert.equal(world.phase, 'running', theme.name);
+    world.reset();
+    assert.equal(world.diameter,1.5, theme.name);
+    assert.equal(landmark.state,'standing', theme.name);
   }
 });
 

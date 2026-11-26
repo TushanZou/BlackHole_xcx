@@ -2,6 +2,8 @@ import { Camera, Color, EffectAsset, Material, Mesh, MeshRenderer, Node, Vec3, V
 import { Geometry, groundGeometry, modelGeometry } from './City';
 import type { VertexData } from './City';
 import { CityShadows } from './CityShadows';
+import { sceneryGeometry, themeGround } from './ThemeGeometry';
+import type { ThemeMap } from './ThemeMaps';
 import { GROUND_UP_SCALE } from './DirectionControl';
 import { LIMIT, START_X, START_Z, World } from './World';
 import type { Kind, Target } from './World';
@@ -49,15 +51,15 @@ export class CityView {
   dustLimit = 32;
   visibleCount = 0;
 
-  constructor(parent: Node, effect: EffectAsset, world: World) {
-    this.root = new Node('三维街区');
+  constructor(parent: Node, effect: EffectAsset, world: World, theme?: ThemeMap) {
+    this.root = new Node(theme?.name ?? '三维街区');
     parent.addChild(this.root);
     this.eye = new Node('斜俯视镜头');
     this.root.addChild(this.eye);
     this.camera = this.eye.addComponent(Camera);
     this.camera.projection = Camera.ProjectionType.ORTHO;
     this.camera.clearFlags = Camera.ClearFlag.SOLID_COLOR;
-    this.camera.clearColor = new Color(163, 186, 173);
+    this.camera.clearColor = Color.fromHEX(new Color(), theme?.sky ?? 0xA3BAAD);
     this.camera.visibility = 1 << 30;
     this.camera.near = .1;
     this.camera.far = 180;
@@ -68,7 +70,11 @@ export class CityView {
     this.walking = this.material(effect, { USE_INSTANCING: instancing, CITY_WALK: true });
     this.falling = this.material(effect, { USE_INSTANCING: instancing, CITY_HOLE: true, CITY_CLIP: true });
     this.ground = this.material(effect, { CITY_HOLE: true, CITY_GROUND: true });
-    this.addMesh('道路与城市地面', groundGeometry(), this.ground);
+    if (theme) {
+      const { r, g, b } = Color.fromHEX(new Color(), theme.accent);
+      this.ground.setProperty('rimColor', new Vec4(r/255, g/255, b/255, 1));
+    }
+    this.addMesh('地面', theme ? themeGround(theme) : groundGeometry(), this.ground);
     const bottom = new Geometry();
     const bottomSpan = (LIMIT + 24) * 2;
     bottom.plane(0, -12.6, 0, bottomSpan, bottomSpan, 0x142329);
@@ -163,7 +169,12 @@ export class CityView {
   }
 
   private getModel(target: Target) {
-    const { kind } = target.spawn;
+    const { spawn } = target;
+    if (spawn.kind === 'scenery') {
+      const form = spawn.scenery;
+      return this.meshes.get(form.id) ?? this.mesh(form.id, sceneryGeometry(form));
+    }
+    const { kind } = spawn;
     const color = UNTINTED_MODELS.has(kind) ? 0 : kind === 'planter' ? target.spawn.color % 2 : target.spawn.color;
     const key = `${kind}-${color}`;
     return this.meshes.get(key) ?? this.mesh(key, modelGeometry(kind, color));

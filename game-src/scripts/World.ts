@@ -58,7 +58,16 @@ export const types = {
 export type Kind = keyof typeof types;
 export type Phase = 'ready' | 'running' | 'paused' | 'settling' | 'results';
 export type Route = { x: number; z: number; length: number; yaw: number; speed: number; offset: number };
-export type Spawn = { kind: Kind; x: number; z: number; yaw: number; color: number; route?: Route };
+export type TargetForm = { label: string; diameter: number; mass: number; width: number;
+  length: number; height: number; duration: number };
+export type SceneryShape = 'seed' | 'flower' | 'rock' | 'crate' | 'mushroom' | 'grass' | 'log' | 'crystal' |
+  'tree' | 'pine' | 'cactus' | 'tent' | 'hut' | 'windmill' | 'barn' | 'pyramid' | 'arch' | 'pillar' |
+  'ship' | 'tower' | 'hover' | 'rocket' | 'silo' | 'dome' | 'shrine' | 'antenna' | 'totem' |
+  'stall' | 'tractor' | 'lantern' | 'drum' | 'snowman';
+export type Scenery = TargetForm & { id: string; shape: SceneryShape;
+  main: number; accent: number; vehicle?: boolean };
+export type Spawn = { x: number; z: number; yaw: number; color: number; route?: Route } &
+  ({ kind: Kind } | { kind: 'scenery'; scenery: Scenery });
 
 export const milestones: Kind[] = ['car', 'bus', 'shop', 'apartment', 'block', 'tower', 'townHall'];
 export const radiusFor = (mass: number) => Math.min(MAX_RADIUS, Math.sqrt(START_RADIUS ** 2 + RADIUS_SQUARED_PER_MASS * mass));
@@ -66,7 +75,8 @@ export const clamp = (value: number, low: number, high: number) => Math.min(high
 
 export class Target {
   readonly spawn: Spawn;
-  readonly form: (typeof types)[Kind];
+  readonly form: TargetForm;
+  readonly vehicle: boolean;
   x = 0;
   y = 0;
   z = 0;
@@ -88,7 +98,9 @@ export class Target {
 
   constructor(spawn: Spawn) {
     this.spawn = spawn;
-    this.form = types[spawn.kind];
+    this.form = spawn.kind === 'scenery' ? spawn.scenery : types[spawn.kind];
+    this.vehicle = spawn.kind === 'scenery' ? !!spawn.scenery.vehicle
+      : spawn.kind === 'car' || spawn.kind === 'bus' || spawn.kind === 'van';
     this.reset();
   }
 
@@ -118,7 +130,7 @@ export class Target {
     const dz = z - this.z;
     const right = dx * Math.cos(this.yaw) - dz * Math.sin(this.yaw);
     const forward = dz * Math.cos(this.yaw) + dx * Math.sin(this.yaw);
-    const vehicle = this.spawn.kind === 'car' || this.spawn.kind === 'bus' || this.spawn.kind === 'van';
+    const vehicle = this.vehicle;
     const building = this.form.mass >= 45;
     this.tipPitch = building ? -.095 * Math.sign(forward) : (vehicle ? 1.31 : .88) * Math.sign(forward);
     this.tipRoll = clamp(-right / this.form.width, -.6, .6) * (building ? .20 : vehicle ? .44 : 1.2);
@@ -188,10 +200,12 @@ export class World {
   pulse = 0;
   impact = 0;
   lastTarget: Target | null = null;
-  lastUnlocked: Kind | null = null;
+  lastUnlocked: TargetForm | null = null;
   onCapture?: (target: Target) => void;
+  private readonly unlocks: readonly TargetForm[];
 
-  constructor(spawns: Spawn[]) {
+  constructor(spawns: Spawn[], unlocks: readonly TargetForm[] = milestones.map(kind => types[kind])) {
+    this.unlocks = unlocks;
     this.targets = spawns.map(spawn => new Target(spawn));
     this.moving = this.targets.filter(target => target.spawn.route);
     this.reset();
@@ -201,7 +215,7 @@ export class World {
   get activeFalls() { return this.falling.length; }
   get fallingTargets(): readonly Target[] { return this.falling; }
   get remaining() { return ROUND_SECONDS - this.time; }
-  get nextMilestone() { return milestones.find(kind => types[kind].diameter > this.diameter); }
+  get nextMilestone() { return this.unlocks.find(form => form.diameter > this.diameter); }
 
   reset(startingSize: 'initial' | 'maximum' = 'initial') {
     this.x = START_X;
@@ -285,10 +299,9 @@ export class World {
     const oldDiameter = this.diameter;
     this.radius += (goal - this.radius) * (1 - Math.exp(-12 * dt));
     if (goal - this.radius < .002) this.radius = goal;
-    for (const kind of milestones) {
-      const diameter = types[kind].diameter;
-      if (oldDiameter < diameter && this.diameter >= diameter) {
-        this.lastUnlocked = kind;
+    for (const form of this.unlocks) {
+      if (oldDiameter < form.diameter && this.diameter >= form.diameter) {
+        this.lastUnlocked = form;
         this.pulse = 1;
       }
     }

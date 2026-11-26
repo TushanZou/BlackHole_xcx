@@ -3,6 +3,7 @@ import { _decorator, AudioClip, AudioSource, Component, EffectAsset, EventKeyboa
 import { DEBUG } from 'cc/env';
 import { createSpawns } from './City';
 import { CityView } from './CityView';
+import { MAP_CHOICES, THEMES, mapScoreKey, themeSpawns } from './ThemeMaps';
 import { DirectionControl, MOVE_VECTORS, movementStep } from './DirectionControl';
 import type { MoveDirection } from './DirectionControl';
 import { Overlay } from './Overlay';
@@ -13,7 +14,7 @@ import type { Target } from './World';
 
 const { ccclass } = _decorator;
 const MOUSE_ID = -1;
-const BEST_KEY = 'old-town-hole.score.v1';
+const MAP_KEY = 'old-town-hole.map.v1';
 const SOUND_KEY = 'old-town-hole.mute.v1';
 const DUST_BUDGET = [32, 12, 0];
 const ARROWS: Partial<Record<KeyCode, MoveDirection>> = {
@@ -35,7 +36,9 @@ type DiagnosticHost = typeof globalThis & {
 
 @ccclass('CityGame')
 export class CityGame extends Component {
-  private readonly world = new World(createSpawns());
+  private world = new World([]);
+  private effect?: EffectAsset;
+  private mapId = 'town';
   private readonly perf = new PerformanceMonitor();
   private readonly movement = { x: 0, z: 0 };
   private readonly directions = new DirectionControl();
@@ -68,7 +71,6 @@ export class CityGame extends Component {
       ? ResolutionPolicy.FIXED_HEIGHT : ResolutionPolicy.FIXED_WIDTH;
     view.setDesignResolutionSize(390, 844, policy);
     game.frameRate = 60;
-    this.best = +(sys.localStorage.getItem(BEST_KEY) ?? 0) || 0;
     this.muted = sys.localStorage.getItem(SOUND_KEY) === '1';
     this.sound = this.node.addComponent(AudioSource);
     resources.load('swallow-light', AudioClip, (error, clip) => { if (!error) this.small = clip; });
@@ -79,19 +81,22 @@ export class CityGame extends Component {
         return;
       }
       if (!this.isValid) return;
-      this.city = new CityView(this.node, effect, this.world);
+      this.effect = effect;
+      const saved = sys.localStorage.getItem(MAP_KEY);
+      this.mapId = MAP_CHOICES.find(map => map.id === saved)?.id ?? 'town';
+      this.city = this.createMapView(effect, this.mapId);
       this.overlay = new Overlay(this.node, this.city.camera, {
         pause: this.pauseRound, resume: this.resumeRound, reset: this.resetRound, sound: this.toggleSound,
-        probe: this.startOverlayProbe, stress: this.startStressTest,
+        probe: this.startOverlayProbe, stress: this.startStressTest, map: this.changeMap,
       });
+      this.overlay.setMap(this.mapId, this.city.camera);
       this.overlay.render(this.world, this.best, this.muted);
-      this.world.onCapture = this.onCapture;
       const host = globalThis as DiagnosticHost;
       const platform = host.wx?.getDeviceInfo?.()?.platform ?? host.wx?.getSystemInfoSync?.()?.platform;
       const env = host.wx?.getAccountInfoSync?.()?.miniProgram?.envVersion;
       if (DEBUG || platform === 'devtools' || env === 'develop' || env === 'trial') {
         host.cityHoleStats = () => ({
-          ...this.perf.summary(), phase: this.world.phase, score: this.world.score, mass: this.world.mass,
+          ...this.perf.summary(), map: this.mapId, phase: this.world.phase, score: this.world.score, mass: this.world.mass,
           diameter: +this.world.diameter.toFixed(2), captured: this.world.count,
           x: +this.world.x.toFixed(2), z: +this.world.z.toFixed(2),
           scenePixels: this.overlay?.scenePixels,
@@ -112,6 +117,39 @@ export class CityGame extends Component {
     }
     game.on(Game.EVENT_HIDE, this.pauseRound, this);
   }
+
+  private createMapView(effect: EffectAsset, id: string) {
+    const theme = THEMES.find(map => map.id === id);
+    const world = new World(theme ? themeSpawns(theme) : createSpawns(), theme?.props);
+    const city = new CityView(this.node, effect, world, theme);
+    this.world.onCapture = undefined;
+    this.world = world;
+    world.onCapture = this.onCapture;
+    this.best = +(sys.localStorage.getItem(mapScoreKey(id)) ?? 0) || 0;
+    return city;
+  }
+
+  private changeMap = (id: string) => {
+    if (!this.effect || !this.overlay || !this.city || this.probe || this.stress ||
+        (this.world.phase !== 'ready' && this.world.phase !== 'results') ||
+        !MAP_CHOICES.some(map => map.id === id)) return;
+    this.clearInput();
+    if (id === this.mapId) {
+      if (this.world.phase === 'results') this.resetRound();
+      return;
+    }
+    const previous = this.city;
+    this.city = this.createMapView(this.effect, id);
+    this.mapId = id;
+    this.overlay.setMap(id, this.city.camera);
+    previous.root.active = false;
+    previous.destroy();
+    this.perf.reset();
+    this.lastPhase = '';
+    this.skipFrame = true;
+    sys.localStorage.setItem(MAP_KEY, id);
+    this.overlay.render(this.world, this.best, this.muted);
+  };
 
   private onCapture = (target: Target) => {
     this.city?.burst(target);
@@ -138,6 +176,7 @@ export class CityGame extends Component {
       return '已停止诊断';
     }
     if (mode !== 'auto' && mode !== 'drag') return "用法：cityHoleProbe() 或 cityHoleProbe('drag')";
+    if (this.overlay?.mapPickerOpen) return '请先关闭地图选择';
     if (this.probe || this.stress) return '诊断正在进行';
     if (mode === 'auto' && this.world.phase !== 'ready') return '请重新编译，在开局画面运行自动诊断';
     if (mode === 'drag' && this.world.phase !== 'ready' && this.world.phase !== 'running') return '请回到游戏画面再测拖动';
@@ -236,6 +275,7 @@ export class CityGame extends Component {
   }
 
   private pauseRound = () => {
+    this.overlay?.closeMapPicker();
     this.finishStressTest();
     this.finishProbe();
     this.clearInput();
@@ -330,6 +370,11 @@ export class CityGame extends Component {
   private onMouseUp() { this.pointerUp(MOUSE_ID); }
 
   private onKeyDown(event: EventKeyboard) {
+    if (this.overlay?.mapPickerOpen) {
+      if (event.keyCode === KeyCode.ESCAPE) this.overlay.closeMapPicker();
+      this.clearInput();
+      return;
+    }
     if (this.stress || this.probe?.mode === 'auto') return;
     if (event.keyCode === KeyCode.ESCAPE || event.keyCode === KeyCode.KEY_P) {
       if (this.world.phase === 'paused') this.resumeRound();
@@ -351,6 +396,10 @@ export class CityGame extends Component {
 
   update(dt: number) {
     if (!this.city || !this.overlay) return;
+    if (this.overlay.mapPickerOpen) {
+      this.overlay.render(this.world, this.best, this.muted);
+      return;
+    }
     const start = now();
     if (this.stress) {
       const stress = this.stress;
@@ -383,7 +432,7 @@ export class CityGame extends Component {
     }
     if (this.world.phase === 'results' && this.lastPhase !== 'results') {
       this.best = Math.max(this.best,this.world.score);
-      sys.localStorage.setItem(BEST_KEY,String(this.best));
+      sys.localStorage.setItem(mapScoreKey(this.mapId),String(this.best));
       if (DEBUG) console.info('吞噬黑洞帧统计',this.perf.summary());
     }
     this.lastPhase = this.world.phase;

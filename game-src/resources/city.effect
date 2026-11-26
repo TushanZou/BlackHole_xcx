@@ -11,6 +11,7 @@ CCEffect %{
         depthWrite: true
       properties:
         hole: { value: [0, 0, 0.75, 0] }
+        rimColor: { value: [0.40, 0.82, 0.72, 1.0] }
   - name: contact-shadows
     passes:
     - vert: shadow-vs:vert
@@ -78,6 +79,7 @@ CCProgram city-fs %{
     in vec3 v_world;
     uniform City {
       vec4 hole;
+      vec4 rimColor;
     };
   #endif
 
@@ -100,7 +102,7 @@ CCProgram city-fs %{
       float rim = 1.0 - smoothstep(0.0, width, edge);
       float outer = 1.0 - smoothstep(width, outerWidth, edge);
       vec3 shaded = color * (1.0 - outer * 0.26);
-      vec3 accent = mix(vec3(0.40, 0.82, 0.72), vec3(0.94, 1.0, 0.81), hole.w);
+      vec3 accent = mix(rimColor.rgb, vec3(0.94, 1.0, 0.81), hole.w);
       float glow = rim * mix(0.67, 0.96, hole.w) + outer * hole.w * 0.13;
       return vec4(mix(shaded, accent, min(glow, 1.0)), 1.0);
     #else

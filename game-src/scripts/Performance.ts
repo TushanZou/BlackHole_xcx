@@ -111,8 +111,7 @@ export class CityStressTest {
       let vehicle = false;
       let building = false;
       for (const object of world.fallingTargets) {
-        const kind = object.spawn.kind;
-        vehicle ||= kind === 'car' || kind === 'bus' || kind === 'van';
+        vehicle ||= object.vehicle;
         building ||= object.form.mass >= 45;
       }
       if (vehicle && building) this.mixedFrames++;

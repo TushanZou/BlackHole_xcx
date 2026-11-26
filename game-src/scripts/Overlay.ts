@@ -3,7 +3,8 @@ import {
   SpriteFrame, UITransform, director, view,
 } from 'cc';
 import type { World } from './World';
-import { clamp, MAX_DIAMETER, types } from './World';
+import { clamp, MAX_DIAMETER } from './World';
+import { MAP_CHOICES } from './ThemeMaps';
 
 const ink = new Color(24, 40, 44, 248);
 const white = new Color(255, 246, 227, 255);
@@ -62,7 +63,7 @@ class Panel {
 
 type Actions = {
   pause: () => void; resume: () => void; reset: () => void; sound: () => void;
-  probe: () => void; stress: () => void;
+  probe: () => void; stress: () => void; map: (id: string) => void;
 };
 
 export class Overlay {
@@ -77,6 +78,9 @@ export class Overlay {
   private readonly shade: Panel;
   private readonly dialog: Panel;
   private readonly probeReport: Panel;
+  private readonly mapBadge: Panel;
+  private readonly mapDialog: Panel;
+  private readonly mapCards: Panel[];
   private readonly track: Graphics;
   private readonly gauge: Graphics;
   private sceneImage?: Sprite;
@@ -94,8 +98,13 @@ export class Overlay {
   private probeStatus = '';
   private probeRows: string[] = [];
   private probeTitle = '卡顿诊断结果';
+  private selectedMap = MAP_CHOICES[0];
+  private choosingMap = false;
+  private mapCardWidth = 0;
+  private mapCardHeight = 0;
+  private mapDialogHeight = 0;
 
-  constructor(parent: Node, private readonly cityCamera: Camera, private readonly actions: Actions) {
+  constructor(parent: Node, private cityCamera: Camera, private readonly actions: Actions) {
     const root = this.node = new Node('游戏界面');
     root.layer = uiLayer;
     parent.addChild(root);
@@ -127,9 +136,52 @@ export class Overlay {
     this.notice = new Panel(root, '操作提示');
     this.probeBadge = new Panel(root, '卡顿诊断入口与提示');
     this.stressBadge = new Panel(root, '压力测试入口');
+    this.mapBadge = new Panel(root, '地图入口');
     this.shade = new Panel(root, '结算遮罩');
     this.dialog = new Panel(root, '暂停与结算');
     this.probeReport = new Panel(root, '卡顿诊断结果');
+    this.mapDialog = new Panel(root, '地图选择');
+    this.mapCards = MAP_CHOICES.map(map => new Panel(this.mapDialog.node, map.name));
+  }
+
+  get mapPickerOpen() { return this.choosingMap; }
+  closeMapPicker() { this.choosingMap = false; }
+
+  setMap(id: string, camera: Camera) {
+    this.selectedMap = MAP_CHOICES.find(map => map.id === id) ?? MAP_CHOICES[0];
+    if (this.cityCamera !== camera) {
+      this.cityCamera.targetTexture = null;
+      this.cityCamera = camera;
+      if (this.width && this.height) this.sizeCityTarget(this.width, this.height);
+    }
+    this.closeMapPicker();
+    this.viewState = '';
+  }
+
+  private openMapPicker = () => {
+    this.choosingMap = true;
+    this.layoutMapPicker();
+  };
+
+  private layoutMapPicker() {
+    const width = Math.min(370, this.width - 24);
+    this.mapDialogHeight = Math.min(508, this.height - 70);
+    this.mapCardWidth = (width-40)*.5;
+    this.mapCardHeight = (this.mapDialogHeight-116)/6;
+    this.mapDialog.place(0,0,width,this.mapDialogHeight,ink,24);
+    this.mapDialog.label('title','选择地图',-(width-130)/2,this.mapDialogHeight/2-31,22,white,true);
+    this.mapDialog.label('close','关闭',(width-72)/2,this.mapDialogHeight/2-31,15,dim);
+    for (const [index, map] of MAP_CHOICES.entries()) {
+      const panel = this.mapCards[index];
+      const active = this.selectedMap.id === map.id;
+      const x = (index%2 ? 1 : -1) * (this.mapCardWidth+8)/2;
+      const y = this.mapDialogHeight/2 - 63 - (Math.floor(index/2)+.5)*this.mapCardHeight;
+      const accent = Color.fromHEX(new Color(), map.accent);
+      panel.place(x,y,this.mapCardWidth,this.mapCardHeight-7,
+        active ? new Color(65,104,92,255) : new Color(38,61,65,255),12);
+      panel.label('name',map.name,0,8,16,accent,true);
+      panel.label('detail',map.detail,0,-12,11,white);
+    }
   }
 
   setProbeStatus(text: string) { this.probeStatus = text; }
@@ -225,9 +277,11 @@ export class Overlay {
     this.notice.place(0, -height/2+126, 216, 34, ink, 14);
     this.probeBadge.place(-63, -height/2+170, 168, 38, ink, 14);
     this.stressBadge.place(88, -height/2+170, 116, 38, ink, 14);
+    this.mapBadge.place(0, -height/2+217, Math.min(widthCard, 276), 44, ink, 15);
     this.shade.place(0, 0, width, height, overlayColor, 0);
     this.dialog.place(0, 0, Math.min(338, widthCard), 267, ink, 24);
     this.probeReport.place(0, 0, Math.min(346, widthCard), 278, ink, 24);
+    if (this.choosingMap) this.layoutMapPicker();
     return true;
   }
 
@@ -241,9 +295,9 @@ export class Overlay {
     this.stats.label('clock',clock,0,0,25,seconds <= 10 ? amber : mint,true);
     this.stats.label('pause','暂停',widthCard*.35,0,15,white,true);
     const next = world.nextMilestone;
-    const limit = next ? types[next].diameter : MAX_DIAMETER;
+    const limit = next ? next.diameter : MAX_DIAMETER;
     this.progress.label('diameter',`洞口 ${world.diameter.toFixed(1)} m`,-widthCard*.25,12,16,white,true);
-    const nextLabel = next ? `下一个 · ${types[next].label}`
+    const nextLabel = next ? `下一个 · ${next.label}`
       : world.diameter < MAX_DIAMETER ? `最大 ${MAX_DIAMETER} m` : '已达最大尺寸';
     this.progress.label('next',nextLabel,widthCard*.25,12,13,dim);
     const percent = Math.round(clamp((world.diameter - 1.5)/(limit - 1.5),0,1) * this.barWidth);
@@ -254,9 +308,11 @@ export class Overlay {
     }
     const overlay = world.phase === 'paused' || world.phase === 'results';
     const report = this.probeRows.length > 0;
-    this.shade.node.active = overlay || report;
-    this.dialog.node.active = overlay && !report;
-    this.probeReport.node.active = report;
+    const picking = this.choosingMap;
+    this.shade.node.active = overlay || report || picking;
+    this.dialog.node.active = overlay && !report && !picking;
+    this.probeReport.node.active = report && !picking;
+    this.mapDialog.node.active = picking;
     if (report) {
       this.probeReport.label('title', this.probeTitle, 0, 105, 24, white, true);
       for (let i = 0; i < 6; i++) {
@@ -264,17 +320,22 @@ export class Overlay {
       }
       this.probeReport.label('dismiss', '关闭', 0, -110, 17, amber, true);
     }
-    this.probeBadge.node.active = !overlay && !report && (!!this.probeStatus || world.phase === 'ready');
+    this.probeBadge.node.active = !overlay && !report && !picking && (!!this.probeStatus || world.phase === 'ready');
     if (this.probeBadge.node.active) {
       this.probeBadge.label('status', this.probeStatus || '卡顿诊断', 0, 0, 15, amber, true);
     }
-    this.stressBadge.node.active = !overlay && !report && !this.probeStatus && world.phase === 'ready';
+    this.stressBadge.node.active = !overlay && !report && !picking && !this.probeStatus && world.phase === 'ready';
     if (this.stressBadge.node.active) this.stressBadge.label('start', '压力测试', 0, 0, 15, amber, true);
+    this.mapBadge.node.active = world.phase === 'ready' && !report && !picking && !this.probeStatus;
+    if (this.mapBadge.node.active) {
+      this.mapBadge.label('map', this.selectedMap.name, -51, 0, 18, white, true);
+      this.mapBadge.label('choose', '换地图 ›', 82, 0, 14, mint, true);
+    }
     if (!overlay) this.viewState = '';
-    this.notice.node.active = !overlay && (world.count === 0 || world.pulse > .39 || world.combo >= 3);
+    this.notice.node.active = !overlay && !picking && (world.count === 0 || world.pulse > .39 || world.combo >= 3);
     if (this.notice.node.active) {
       let notice = world.count === 0 ? '按住并朝想去的方向拖动' : `${world.combo} 连吞`;
-      if (world.pulse > .39 && world.lastUnlocked) notice = `现在能吞 ${types[world.lastUnlocked].label}`;
+      if (world.pulse > .39 && world.lastUnlocked) notice = `现在能吞 ${world.lastUnlocked.label}`;
       this.notice.label('tip',notice,0,0,13,mint,true);
     }
     const phase = world.phase === 'paused' ? 'paused' : 'results';
@@ -282,10 +343,10 @@ export class Overlay {
       this.viewState = phase;
       const paused = phase === 'paused';
       this.dialog.label('title',paused ? '已暂停' : '本局结束',0,91,27,white,true);
-      this.dialog.label('detail',paused ? '继续吞噬这条街' : `得分 ${world.score} · 最高 ${best}`,0,43,18,mint,true);
+      this.dialog.label('detail',paused ? this.selectedMap.name : `得分 ${world.score} · 最高 ${best}`,0,43,18,mint,true);
       this.dialog.label('extra',paused ? '暂停期间倒计时已冻结' : `吞了 ${world.count} 件 · 洞口 ${world.diameter.toFixed(1)} m`,0,10,14,dim);
       this.dialog.label('primary',paused ? '继续游戏' : '再来一局',0,-48,19,amber,true);
-      this.dialog.label('secondary',paused ? (muted ? '音效已关' : '音效已开') : '',-68,-95,14,dim);
+      this.dialog.label('secondary',paused ? (muted ? '音效已关' : '音效已开') : '换地图',paused ? -68 : 0,-95,14,dim);
       this.dialog.label('reset',paused ? '重开' : '',68,-95,14,dim);
     }
   }
@@ -294,6 +355,22 @@ export class Overlay {
   actionAt(x: number, y: number, world: World) {
     const cx = x - this.width/2;
     const cy = y - this.height/2;
+    if (this.choosingMap) {
+      const width = Math.min(370, this.width - 24);
+      if (cx > width/2-66 && cx < width/2 && Math.abs(cy - (this.mapDialogHeight/2-31)) < 23) {
+        return () => this.closeMapPicker();
+      }
+      for (const [index, panel] of this.mapCards.entries()) {
+        const p = panel.node.position;
+        if (Math.abs(cx-p.x) <= this.mapCardWidth/2 && Math.abs(cy-p.y) <= (this.mapCardHeight-7)/2) {
+          return () => {
+            this.closeMapPicker();
+            this.actions.map(MAP_CHOICES[index].id);
+          };
+        }
+      }
+      return null;
+    }
     if (this.probeRows.length) {
       return Math.abs(cx) < 72 && Math.abs(cy + 110) < 27 ? this.closeProbeReport : null;
     }
@@ -305,7 +382,11 @@ export class Overlay {
         if (Math.abs(cx+68) < 52) return this.actions.sound;
         if (Math.abs(cx-68) < 52) return this.actions.reset;
       }
+      if (world.phase === 'results' && Math.abs(cy+95) < 22 && Math.abs(cx) < 65) return this.openMapPicker;
       return null;
+    }
+    if (this.mapBadge.node.active && Math.abs(y - 217) < 22 && Math.abs(cx) < Math.min(this.barWidth+32,276)/2) {
+      return this.openMapPicker;
     }
     if (world.phase === 'ready' && !this.probeStatus && Math.abs(y - 170) < 19) {
       if (Math.abs(cx + 63) < 84) return this.actions.probe;
@@ -316,7 +397,7 @@ export class Overlay {
     return null;
   }
 
-  boardAllows(y: number) { return !this.probeRows.length && y > 32 && y < this.height - this.edge - 62; }
+  boardAllows(y: number) { return !this.choosingMap && !this.probeRows.length && y > 32 && y < this.height - this.edge - 62; }
   destroy() {
     this.cityCamera.targetTexture = null;
     this.node.destroy();
