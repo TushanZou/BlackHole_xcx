@@ -57,13 +57,28 @@ export const types = {
 
 export type Kind = keyof typeof types;
 export type Phase = 'ready' | 'running' | 'paused' | 'settling' | 'results';
-export type Route = { x: number; z: number; length: number; yaw: number; speed: number; offset: number };
+export type Route = { x: number; z: number; length: number; yaw: number; speed: number; offset: number;
+  guideway?: readonly Spawn[] };
 export type TargetForm = { label: string; diameter: number; mass: number; width: number;
   length: number; height: number; duration: number };
 export type SceneryShape = 'seed' | 'flower' | 'rock' | 'crate' | 'mushroom' | 'grass' | 'log' | 'crystal' |
   'tree' | 'pine' | 'cactus' | 'tent' | 'hut' | 'windmill' | 'barn' | 'pyramid' | 'arch' | 'pillar' |
   'ship' | 'tower' | 'hover' | 'rocket' | 'silo' | 'dome' | 'shrine' | 'antenna' | 'totem' |
-  'stall' | 'tractor' | 'lantern' | 'drum' | 'snowman';
+  'stall' | 'tractor' | 'lantern' | 'drum' | 'snowman' |
+  'basket' | 'pot' | 'rug' | 'fence' | 'trough' | 'animal' | 'wagon' | 'bench' | 'well' | 'palm' |
+  'flag' | 'lodge' | 'cottage' | 'hall' | 'bridge' | 'waterwheel' | 'lighthouse' | 'fort' |
+  'hangar' | 'factory' | 'crane' | 'marketHall' | 'greenhouse' | 'panels' | 'satellite' | 'capsule' |
+  'tank' | 'generator' | 'gate' | 'obelisk' | 'fountain' | 'statue' | 'pergola' | 'brazier' |
+  'tram' | 'sign' | 'pipe' | 'shrub' | 'platform' | 'raft' |
+  'robot' | 'motorbike' | 'droneDock' | 'workshop' | 'locker' | 'turnstile' | 'hologram' | 'office' |
+  'headquarters' | 'cargo' | 'forklift' | 'pumpStation' | 'gantry' | 'growRack' |
+  'railPier' | 'railGuideway' | 'railTrain' | 'clinic' | 'cornerStore' | 'railStop' |
+  'camel' | 'desertBazaar' | 'adobeHouse' | 'mesa' | 'saltRack' | 'saltMound' |
+  'rockTemple' | 'aqueduct' | 'fossil' | 'desertBridge' |
+  'fruitTree' | 'farmStand' | 'farmhouse' | 'chicken' | 'cow' | 'dairyBarn' | 'packingShed' |
+  'coldStore' | 'millComplex' | 'hive' | 'fishPen' | 'farmBridge' |
+  'pony' | 'pastureArena' | 'canopyTower' | 'harborDrydock' | 'poleGauge' |
+  'auroraStation' | 'thermalPlant' | 'orbitalDome' | 'mosaicWall' | 'amphitheater';
 export type Scenery = TargetForm & { id: string; shape: SceneryShape;
   main: number; accent: number; vehicle?: boolean };
 export type Spawn = { x: number; z: number; yaw: number; color: number; route?: Route } &
@@ -95,6 +110,8 @@ export class Target {
   startRoll = 0;
   tipPitch = 0;
   tipRoll = 0;
+  private routeDistance = 0;
+  private routeDirection = 1;
 
   constructor(spawn: Spawn) {
     this.spawn = spawn;
@@ -119,10 +136,29 @@ export class Target {
     if (!route) return;
     const travel = (time * route.speed + route.offset) % (2 * route.length);
     const forward = travel <= route.length;
-    const distance = forward ? travel : 2 * route.length - travel;
-    this.x = route.x + Math.sin(route.yaw) * distance;
-    this.z = route.z + Math.cos(route.yaw) * distance;
-    this.yaw = route.yaw + (forward ? 0 : Math.PI);
+    this.routeDistance = forward ? travel : 2 * route.length - travel;
+    this.routeDirection = forward ? 1 : -1;
+    this.placeOnRoute(route);
+  }
+
+  moveOnGuideway(route: Route, sections: readonly Target[], dt: number) {
+    const span = route.length / sections.length;
+    const section = Math.min(sections.length - 1, Math.floor(this.routeDistance / span));
+    let first = section, last = section;
+    while (first > 0 && sections[first-1].state === 'standing') first--;
+    while (last < sections.length-1 && sections[last+1].state === 'standing') last++;
+    const halfTrain = this.form.length / 2;
+    const low = first * span + halfTrain, high = (last + 1) * span - halfTrain;
+    const next = this.routeDistance + this.routeDirection * route.speed * dt;
+    this.routeDistance = clamp(next, low, high);
+    if (next < low || next > high) this.routeDirection *= -1;
+    this.placeOnRoute(route);
+  }
+
+  private placeOnRoute(route: Route) {
+    this.x = route.x + Math.sin(route.yaw) * this.routeDistance;
+    this.z = route.z + Math.cos(route.yaw) * this.routeDistance;
+    this.yaw = route.yaw + (this.routeDirection > 0 ? 0 : Math.PI);
   }
 
   tipToward(x: number, z: number) {
@@ -180,6 +216,8 @@ function distanceOnSegment(x: number, z: number, ax: number, az: number, dx: num
 export class World {
   readonly targets: Target[];
   private readonly moving: Target[];
+  private readonly guideways = new Map<Target, readonly Target[]>();
+  private readonly trains = new Map<Target, Target>();
   private readonly grid: Target[][] = Array.from({ length: CELLS * CELLS }, () => []);
   private readonly falling: Target[] = [];
   private readonly leaning: Target[] = [];
@@ -208,6 +246,15 @@ export class World {
     this.unlocks = unlocks;
     this.targets = spawns.map(spawn => new Target(spawn));
     this.moving = this.targets.filter(target => target.spawn.route);
+    const guided = this.moving.filter(target => target.spawn.route?.guideway?.length);
+    if (guided.length) {
+      const bySpawn = new Map(this.targets.map(target => [target.spawn, target]));
+      for (const train of guided) {
+        const sections = train.spawn.route!.guideway!.map(spawn => bySpawn.get(spawn)!);
+        this.guideways.set(train, sections);
+        for (const section of sections) this.trains.set(section, train);
+      }
+    }
     this.reset();
   }
 
@@ -269,7 +316,9 @@ export class World {
       } else {
         for (const target of this.moving) {
           if (target.state !== 'standing') continue;
-          target.moveOnRoute(this.visualTime);
+          const guideway = this.guideways.get(target);
+          if (guideway) target.moveOnGuideway(target.spawn.route!, guideway, dt);
+          else target.moveOnRoute(this.visualTime);
           this.index(target);
         }
         const lastX = this.x;
@@ -351,6 +400,10 @@ export class World {
       const holeZ = az + dz * t;
       const distance = Math.hypot(holeX - target.x, holeZ - target.z);
       if (distance > this.radius + Math.max(form.width, form.length) * .35) continue;
+      // A train can leave an occupied section. It turns back at sections that have already fallen.
+      const train = this.trains.get(target);
+      if (train?.state === 'standing' &&
+          Math.hypot(train.x-target.x, train.z-target.z) <= (train.form.length+form.length)*.5+.16) continue;
       target.stamp = stamp;
       const forwardX = Math.sin(target.yaw) * form.length * .33;
       const forwardZ = Math.cos(target.yaw) * form.length * .33;

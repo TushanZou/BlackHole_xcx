@@ -6,6 +6,14 @@ const wallPalette = [0xFCC6A6, 0xF3D09A, 0xA9C8BD, 0xADC4DB, 0xE3AF9B, 0xD7C7E5]
 const ASPHALT = 1;
 const PAINT = 2;
 const GLASS = 3;
+const UNTINTED_MODELS = new Set<Kind>(['cone', 'box', 'bin', 'bench', 'lamp', 'trafficLight', 'parkingSign',
+  'basketballHoop', 'shelter', 'fuelPump', 'fuelCanopy', 'fountain', 'monument', 'townHall',
+  'bollard', 'crate', 'greenhouse', 'recyclingBin', 'shoppingCart', 'trafficBarrier', 'picnicTable', 'gazebo']);
+
+export function modelTint(kind: Kind, tint: number) {
+  return UNTINTED_MODELS.has(kind) ? 0 : kind === 'planter' ? tint % 2 : tint;
+}
+
 const CITY_HALF = 100;
 const ROAD_SEGMENTS = [[-96,-76],[-72,-53],[-49,-30],[-22,-6],[6,22],[30,49],[53,72],[76,96]] as const;
 const ROADS = [-26,0,26].map(center => ({

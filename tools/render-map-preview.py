@@ -76,7 +76,11 @@ def paint(draw, faces, ox, oy, scale):
 
 def render(data, output):
     limit, accent = data["limit"], color(data["accent"])
-    frame_pad, left, top, sidebar = 82, 56, 240, 765
+    frame_pad, left, top = 82, 56, 240
+    items = data["kinds"]
+    columns = 3 if len(items) > 48 else 2 if len(items) > 14 else 1
+    compact = columns > 1
+    sidebar = 765 + max(0, columns - 2) * 335
     map_width = math.ceil(limit*2*WORLD_SCALE) + frame_pad*2
     map_height = math.ceil(limit*2*WORLD_SCALE*VIEW_COS) + frame_pad*2
     map_end = left + map_width
@@ -114,6 +118,16 @@ def render(data, output):
         sx, sy = project(x, 0, z)
         paint(field_draw, prepared[cache_key], ox+sx*WORLD_SCALE, oy+sy*WORLD_SCALE, WORLD_SCALE)
 
+    district_font = load_font(32, True) if data.get("districts") else None
+    for district in data.get("districts", []):
+        sx, sy = project(district["x"], 0, district["z"])
+        cx, cy = ox+sx*WORLD_SCALE, oy+sy*WORLD_SCALE
+        text_width = field_draw.textlength(district["name"], font=district_font)
+        left_edge = cx - text_width/2 - 22
+        field_draw.rounded_rectangle((left_edge, cy-26, cx+text_width/2+22, cy+26),
+                                     radius=13, fill=PANEL, outline=color(district["accent"]), width=2)
+        field_draw.text((cx, cy), district["name"], font=district_font, fill=INK, anchor="mm")
+
     sx, sy = project(data["start"][0], 0, data["start"][1])
     sx, sy = ox+sx*WORLD_SCALE, oy+sy*WORLD_SCALE
     for radius, fill, line in [(15, (20, 30, 34), 6), (14, (250, 246, 222), 3)]:
@@ -128,10 +142,8 @@ def render(data, output):
     draw.text((pad, top+104), "按所需洞口直径从小到大排列", font=small, fill=MUTED)
     draw.line((pad, top+170, legend_left+sidebar-48, top+170), fill=(65, 85, 89), width=2)
 
-    items = data["kinds"]
-    columns = 2 if len(items) > 14 else 1
     rows = math.ceil(len(items)/columns)
-    step = 112 if columns == 2 else 181
+    step = min(112, (map_height-443)//rows) if compact else 181
     column_stride = (sidebar-96)/columns
     for index, item in enumerate(items):
         x = pad + (index//rows)*column_stride
@@ -139,13 +151,13 @@ def render(data, output):
         faces = triangles(data["meshes"][item["key"]], .22)
         points = np.asarray([f[0] for f in faces]).reshape(-1, 2)
         lo, hi = points.min(axis=0), points.max(axis=0)
-        scale = (58 if columns == 2 else 102) / max(hi-lo)
-        cx, cy = x + (37 if columns == 2 else 68), y + (40 if columns == 2 else 72)
+        scale = (58 if compact else 102) / max(hi-lo)
+        cx, cy = x + (37 if compact else 68), y + (40 if compact else 72)
         paint(draw, faces, cx-(lo[0]+hi[0])*scale/2, cy-(lo[1]+hi[1])*scale/2, scale)
-        label_x = x + (86 if columns == 2 else 155)
-        draw.text((label_x, y+8), item["label"], font=small if columns == 2 else normal, fill=INK)
-        draw.text((label_x, y+47 if columns == 2 else y+65),
-                  f'{item["diameter"]:g} m   ·   {item["count"]} 件', font=tiny if columns == 2 else small, fill=MUTED)
+        label_x = x + (86 if compact else 155)
+        draw.text((label_x, y+8), item["label"], font=small if compact else normal, fill=INK)
+        draw.text((label_x, y+47 if compact else y+65),
+                  f'{item["diameter"]:g} m   ·   {item["count"]} 件', font=tiny if compact else small, fill=MUTED)
         draw.line((x, y+step-12, x+column_stride-19, y+step-12), fill=(48, 66, 71), width=2)
 
     footer = top+map_height-243

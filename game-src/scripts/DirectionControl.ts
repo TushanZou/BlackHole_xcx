@@ -1,7 +1,10 @@
 export type MoveDirection = 'up' | 'down' | 'left' | 'right';
 type GroundVector = { x: number; z: number };
 export const MOVE_SPEED = 10;
-export const GROUND_UP_SCALE = Math.hypot(12, 16, 18) / 18;
+export const CITY_CAMERA_OFFSET = [12, 18, 16] as const;
+export const CITY_CAMERA_START_HALF_HEIGHT = 10.6;
+export const CITY_DESIGN_SIZE = [390, 844] as const;
+export const GROUND_UP_SCALE = Math.hypot(...CITY_CAMERA_OFFSET) / CITY_CAMERA_OFFSET[1];
 
 // Unit vectors on the ground, aligned to the fixed camera's screen axes.
 export const MOVE_VECTORS = {

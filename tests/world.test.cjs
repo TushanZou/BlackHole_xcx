@@ -7,17 +7,17 @@ const { DirectionControl, movementStep, MOVE_SPEED, MOVE_VECTORS, GROUND_UP_SCAL
 const { CityStressTest, MotionProbe } = require('../game-src/scripts/Performance.ts');
 const { createSpawns, Geometry, groundGeometry, modelGeometry } = require('../game-src/scripts/City.ts');
 const { CityShadows } = require('../game-src/scripts/CityShadows.ts');
-const { MAP_CHOICES, THEMES, mapScoreKey, themeSpawns } = require('../game-src/scripts/ThemeMaps.ts');
-
-// The editor resolves extensionless TypeScript imports; mirror that for the geometry module.
+// Mirror the editor's extensionless TypeScript imports for the map modules.
 const resolveGeometry = require('node:module').registerHooks({
   resolve(specifier, context, next) {
-    if (context.parentURL?.endsWith('/ThemeGeometry.ts') && (specifier === './City' || specifier === './ThemeMaps')) {
+    if ((context.parentURL?.endsWith('/ThemeGeometry.ts') && (specifier === './City' || specifier === './ThemeMaps')) ||
+        (context.parentURL?.endsWith('/ThemeMaps.ts') && specifier === './ThemeDistricts')) {
       return next(specifier + '.ts', context);
     }
     return next(specifier, context);
   }
 });
+const { MAP_CHOICES, THEMES, THEME_CELL, districtAt, mapScoreKey, themeSpawns } = require('../game-src/scripts/ThemeMaps.ts');
 const { themeGround, sceneryGeometry } = require('../game-src/scripts/ThemeGeometry.ts');
 resolveGeometry.deregister();
 
@@ -505,7 +505,21 @@ test('ten themed maps have distinct layouts, local records and complete prop set
     assert.equal(theme.rows[3][3], 's', theme.name);
     const spawns = themeSpawns(theme);
     assert.ok(spawns.length > 2000, theme.name);
-    assert.equal(new Set(spawns.map(spawn => spawn.scenery.id)).size, 7, theme.name);
+    assert.equal(theme.districts.length, theme.id === 'farm' ? 10 : 9, theme.name);
+    const kinds = { cyberpunk: 80, desert: 71, farm: 78 }[theme.id] ?? 70;
+    assert.equal(new Set(theme.props.map(prop => prop.label)).size, kinds, theme.name);
+    assert.ok(new Set(theme.props.map(prop => prop.shape)).size >= 24, theme.name);
+    const placed = new Set(spawns.map(spawn => spawn.scenery));
+    assert.deepEqual(placed, new Set(theme.props), theme.name);
+    for (const district of theme.districts) {
+      const x = (district.col - 3) * THEME_CELL;
+      const z = (district.row - 3) * THEME_CELL;
+      assert.equal(districtAt(theme, district.col, district.row), district);
+      assert.notEqual(theme.rows[district.row][district.col], '~');
+      const local = new Set(spawns.filter(spawn =>
+        Math.abs(spawn.x - x) < THEME_CELL/2 && Math.abs(spawn.z - z) < THEME_CELL/2).map(spawn => spawn.scenery));
+      for (const prop of district.props) assert.ok(local.has(prop), `${theme.name} ${district.name} ${prop.label}`);
+    }
     assert.ok(spawns.every(({x,z}) => Math.abs(x) <= LIMIT && Math.abs(z) <= LIMIT), theme.name);
     const base = themeGround(theme).positions;
     assert.ok(Math.abs(base[0]) >= LIMIT + MAX_DIAMETER/2, theme.name);
@@ -514,7 +528,7 @@ test('ten themed maps have distinct layouts, local records and complete prop set
 
 test('all themed maps progress from small finds to a landmark and the cap within one round', () => {
   for (const theme of THEMES) {
-    const world = new World(themeSpawns(theme), theme.props);
+    const world = new World(themeSpawns(theme), theme.milestones);
     const landmark = world.targets.filter(target => target.form === theme.props[6])
       .sort((a,b) => Math.hypot(a.x,a.z)-Math.hypot(b.x,b.z))[0];
     assert.equal(world.nextMilestone, theme.props[2]);
@@ -539,11 +553,136 @@ test('all themed maps progress from small finds to a landmark and the cap within
       if (target.state === 'standing' && target.form.mass >= 40) visit(world,target.x,target.z);
     }
     assert.equal(world.diameter, MAX_DIAMETER, theme.name);
+    const finalForm = theme.milestones.at(-1);
+    const landmarks = world.targets.filter(target => target.form === finalForm);
+    assert.ok(finalForm.diameter > landmark.form.diameter && finalForm.diameter <= MAX_DIAMETER, theme.name);
+    assert.equal(landmarks.length, 1, theme.name);
+    const finalLandmark = landmarks[0];
+    if (theme.id === 'cyberpunk') {
+      assert.equal(finalForm.height,38);
+      assert.equal(finalForm.diameter,21);
+    }
+    const dx = finalLandmark.x - world.x, dz = finalLandmark.z - world.z;
+    const distance = Math.hypot(dx, dz);
+    for (let i = 0; i < Math.ceil(distance / (MOVE_SPEED * dt)); i++) {
+      world.step(dt, dx / distance * MOVE_SPEED * dt, dz / distance * MOVE_SPEED * dt);
+    }
+    step(world, 1.2);
+    assert.equal(finalLandmark.state, 'gone', `${theme.name} ${finalLandmark.form.label} at ${world.time.toFixed(1)} s`);
     assert.equal(world.phase, 'running', theme.name);
     world.reset();
     assert.equal(world.diameter,1.5, theme.name);
     assert.equal(landmark.state,'standing', theme.name);
   }
+});
+
+test('the farm creek has three swallowable bridges and its livestock and harvesters travel', () => {
+  const farm = THEMES.find(map => map.id === 'farm');
+  const spawns = themeSpawns(farm);
+  const bridges = spawns.filter(spawn => spawn.scenery.shape === 'farmBridge');
+  const movers = spawns.filter(spawn => spawn.route?.length > 10);
+  assert.equal(bridges.length,3);
+  assert.equal(movers.filter(spawn => spawn.scenery.shape === 'cow').length,3);
+  assert.equal(movers.filter(spawn => spawn.scenery.label === '收割车').length,2);
+  const world = new World([...bridges, ...movers], farm.milestones);
+  world.reset('maximum');
+  world.start();
+  const cow = world.targets[3];
+  const startX = cow.x;
+  step(world, .7);
+  assert.ok(cow.x > startX+.4);
+  for (const bridge of world.targets.slice(0,3)) {
+    world.x = bridge.x;
+    world.z = bridge.z;
+    step(world, .8);
+    assert.equal(bridge.state, 'gone');
+  }
+});
+
+test('desert caravans move along three routes and the gorge bridges and temple can be swallowed', () => {
+  const desert = THEMES.find(map => map.id === 'desert');
+  const spawns = themeSpawns(desert);
+  const bridges = spawns.filter(spawn => spawn.scenery.shape === 'desertBridge');
+  const caravans = spawns.filter(spawn => spawn.scenery.shape === 'camel' && spawn.route?.length > 10);
+  const temple = spawns.filter(spawn => spawn.scenery.shape === 'rockTemple');
+  assert.equal(bridges.length, 3);
+  assert.equal(caravans.length, 9);
+  assert.equal(temple.length, 1);
+  assert.equal(desert.milestones.at(-1), temple[0].scenery);
+  assert.equal(temple[0].scenery.diameter, 18.6);
+  const world = new World([...bridges, ...temple, ...caravans], desert.milestones);
+  world.reset('maximum');
+  world.start();
+  const camel = world.targets[4];
+  const initial = [camel.x, camel.z];
+  step(world, .7);
+  assert.ok(Math.hypot(camel.x-initial[0], camel.z-initial[1]) > .5);
+  for (const target of world.targets.slice(0,4)) {
+    world.x = target.x;
+    world.z = target.z;
+    step(world, 1.05);
+    assert.equal(target.state, 'gone', target.form.label);
+  }
+});
+
+test('the five elevated lines have separate train routes and colors, and trains turn back at swallowed track', () => {
+  const theme = THEMES.find(map => map.id === 'cyberpunk');
+  const spawns = themeSpawns(theme);
+  const trains = spawns.filter(spawn => spawn.scenery.shape === 'railTrain');
+  assert.equal(trains.length, 5);
+  assert.equal(new Set(trains.map(spawn => spawn.color)).size, 5);
+  const guides = trains.map(spawn => spawn.route.guideway);
+  assert.deepEqual(guides.map(sections => sections.length), [9,9,9,8,11]);
+  const allSections = guides.flat();
+  assert.equal(new Set(allSections).size, allSections.length);
+  const colors = trains.map(({scenery,color}) => sceneryGeometry(scenery,color).colors.join(','));
+  assert.equal(new Set(colors).size, 5);
+  const hoverCars = spawns.filter(spawn => spawn.scenery.shape === 'hover');
+  assert.ok(new Set(hoverCars.map(spawn => spawn.color)).size >= 6);
+  const [trainSpawn, otherTrainSpawn] = trains;
+  const sections = trainSpawn.route.guideway;
+  const world = new World([...allSections, ...trains], theme.milestones);
+  const train = world.targets.find(target => target.spawn === trainSpawn);
+  const otherTrain = world.targets.find(target => target.spawn === otherTrainSpawn);
+  const track = world.targets.slice(0, sections.length);
+
+  world.mass = 550;
+  world.radius = radiusFor(world.mass);
+  world.start();
+  world.x = track[3].x;
+  world.z = track[3].z;
+  assert.ok(world.diameter >= track[3].form.diameter && world.diameter < train.form.diameter);
+  step(world, dt);
+  assert.equal(track[3].state, 'standing');
+  assert.equal(train.state, 'standing');
+
+  world.reset('maximum');
+  world.start();
+  const gap = track[5];
+  world.x = gap.x;
+  world.z = gap.z;
+  step(world, dt);
+  assert.equal(gap.state, 'falling');
+  world.x = 90;
+  world.z = 90;
+  step(world, 3);
+  assert.equal(gap.state, 'gone');
+  assert.equal(train.state, 'standing');
+  assert.equal(train.yaw, trainSpawn.route.yaw + Math.PI);
+  assert.equal(otherTrain.yaw, otherTrainSpawn.route.yaw);
+  assert.ok(Math.hypot(otherTrain.x-otherTrainSpawn.x, otherTrain.z-otherTrainSpawn.z) > otherTrainSpawn.route.offset);
+  const { x, z, yaw, length } = trainSpawn.route;
+  const travelled = (train.x - x) * Math.sin(yaw) + (train.z - z) * Math.cos(yaw);
+  assert.ok(travelled + train.form.length/2 <= length * 5/sections.length);
+
+  world.x = train.x;
+  world.z = train.z;
+  step(world, 1.2);
+  assert.equal(train.state, 'gone');
+  world.reset();
+  assert.ok(track.every(target => target.state === 'standing'));
+  assert.equal(train.state, 'standing');
+  assert.equal(train.yaw, trainSpawn.route.yaw);
 });
 
 test('ground and box surfaces face outwards with back-face culling enabled', () => {

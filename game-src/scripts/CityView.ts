@@ -1,18 +1,15 @@
 import { Camera, Color, EffectAsset, Material, Mesh, MeshRenderer, Node, Vec3, Vec4, director, gfx, utils, view } from 'cc';
-import { Geometry, groundGeometry, modelGeometry } from './City';
+import { Geometry, groundGeometry, modelGeometry, modelTint } from './City';
 import type { VertexData } from './City';
 import { CityShadows } from './CityShadows';
-import { sceneryGeometry, themeGround } from './ThemeGeometry';
+import { sceneryGeometry, sceneryMeshKey, themeGround } from './ThemeGeometry';
 import type { ThemeMap } from './ThemeMaps';
-import { GROUND_UP_SCALE } from './DirectionControl';
+import { CITY_CAMERA_OFFSET, CITY_CAMERA_START_HALF_HEIGHT, CITY_DESIGN_SIZE, GROUND_UP_SCALE } from './DirectionControl';
 import { LIMIT, START_X, START_Z, World } from './World';
-import type { Kind, Target } from './World';
+import type { Target } from './World';
 
 const RAD_TO_DEG = 180 / Math.PI;
 const CHUNK_SIZE = 16;
-const UNTINTED_MODELS = new Set<Kind>(['cone', 'box', 'bin', 'bench', 'lamp', 'trafficLight', 'parkingSign',
-  'basketballHoop', 'shelter', 'fuelPump', 'fuelCanopy', 'fountain', 'monument', 'townHall',
-  'bollard', 'crate', 'greenhouse', 'recyclingBin', 'shoppingCart', 'trafficBarrier', 'picnicTable', 'gazebo']);
 const AIM = new Vec3();
 
 type Model = {
@@ -29,6 +26,7 @@ export class CityView {
   readonly camera: Camera;
   readonly eye: Node;
   readonly root: Node;
+  private readonly eyeOffset: readonly number[];
   private readonly chunks = new Map<string, Chunk>();
   private readonly meshes = new Map<string, Mesh>();
   private readonly ground: Material;
@@ -45,13 +43,15 @@ export class CityView {
   private dustCursor = 0;
   private focalX = START_X;
   private focalZ = START_Z;
-  private zoom = 10.6;
-  private visibleWidth = 390;
-  private visibleHeight = 844;
+  private zoom: number = CITY_CAMERA_START_HALF_HEIGHT;
+  private visibleWidth: number = CITY_DESIGN_SIZE[0];
+  private visibleHeight: number = CITY_DESIGN_SIZE[1];
   dustLimit = 32;
   visibleCount = 0;
 
   constructor(parent: Node, effect: EffectAsset, world: World, theme?: ThemeMap) {
+    // Pull back along the same orthographic sight line to clear the tall roof near the camera.
+    this.eyeOffset = CITY_CAMERA_OFFSET.map(axis => axis * (theme?.id === 'cyberpunk' ? 2 : 1));
     this.root = new Node(theme?.name ?? '三维街区');
     parent.addChild(this.root);
     this.eye = new Node('斜俯视镜头');
@@ -172,10 +172,11 @@ export class CityView {
     const { spawn } = target;
     if (spawn.kind === 'scenery') {
       const form = spawn.scenery;
-      return this.meshes.get(form.id) ?? this.mesh(form.id, sceneryGeometry(form));
+      const key = sceneryMeshKey(form, spawn.color);
+      return this.meshes.get(key) ?? this.mesh(key, sceneryGeometry(form, spawn.color));
     }
     const { kind } = spawn;
-    const color = UNTINTED_MODELS.has(kind) ? 0 : kind === 'planter' ? target.spawn.color % 2 : target.spawn.color;
+    const color = modelTint(kind, spawn.color);
     const key = `${kind}-${color}`;
     return this.meshes.get(key) ?? this.mesh(key, modelGeometry(kind, color));
   }
@@ -189,8 +190,9 @@ export class CityView {
   reset(world: World) {
     this.focalX = world.x;
     this.focalZ = world.z;
-    this.zoom = 10.6 + (world.radius - .75) * 1.82;
-    this.eye.setPosition(world.x + 12, 18, world.z + 16);
+    this.zoom = CITY_CAMERA_START_HALF_HEIGHT + (world.radius - .75) * 1.82;
+    const [dx, dy, dz] = this.eyeOffset;
+    this.eye.setPosition(world.x + dx, dy, world.z + dz);
     // The camera translates and zooms but never rotates while dragging.
     this.eye.lookAt(AIM.set(world.x, 0, world.z));
     this.camera.orthoHeight = this.zoom;
@@ -223,13 +225,14 @@ export class CityView {
     this.visibleWidth = size.width;
     const zoomLerp = 1 - Math.exp(-3.7 * dt);
     const oldZoom = this.zoom;
-    this.zoom += (10.6 + (world.radius - .75) * 1.82 - this.zoom) * zoomLerp;
+    this.zoom += (CITY_CAMERA_START_HALF_HEIGHT + (world.radius - .75) * 1.82 - this.zoom) * zoomLerp;
     if (this.zoom !== oldZoom) this.camera.orthoHeight = this.zoom;
     // Keep the camera centered on the position used for gameplay.
     if (world.x !== this.focalX || world.z !== this.focalZ) {
       this.focalX = world.x;
       this.focalZ = world.z;
-      this.eye.setPosition(this.focalX + 12, 18, this.focalZ + 16);
+      const [dx, dy, dz] = this.eyeOffset;
+      this.eye.setPosition(this.focalX + dx, dy, this.focalZ + dz);
     }
     const pulse = Math.max(world.pulse * .68, world.impact);
     if (this.hole.x !== world.x || this.hole.y !== world.z || this.hole.z !== world.radius || this.hole.w !== pulse) {

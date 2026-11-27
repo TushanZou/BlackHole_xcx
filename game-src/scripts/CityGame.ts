@@ -4,7 +4,7 @@ import { DEBUG } from 'cc/env';
 import { createSpawns } from './City';
 import { CityView } from './CityView';
 import { MAP_CHOICES, THEMES, mapScoreKey, themeSpawns } from './ThemeMaps';
-import { DirectionControl, MOVE_VECTORS, movementStep } from './DirectionControl';
+import { CITY_DESIGN_SIZE, DirectionControl, MOVE_VECTORS, movementStep } from './DirectionControl';
 import type { MoveDirection } from './DirectionControl';
 import { Overlay } from './Overlay';
 import { CityStressTest, MotionProbe, PerformanceMonitor } from './Performance';
@@ -69,7 +69,7 @@ export class CityGame extends Component {
     const windowSize = view.getFrameSize();
     const policy = windowSize.width / Math.max(1, windowSize.height) > .72
       ? ResolutionPolicy.FIXED_HEIGHT : ResolutionPolicy.FIXED_WIDTH;
-    view.setDesignResolutionSize(390, 844, policy);
+    view.setDesignResolutionSize(...CITY_DESIGN_SIZE, policy);
     game.frameRate = 60;
     this.muted = sys.localStorage.getItem(SOUND_KEY) === '1';
     this.sound = this.node.addComponent(AudioSource);
@@ -120,7 +120,7 @@ export class CityGame extends Component {
 
   private createMapView(effect: EffectAsset, id: string) {
     const theme = THEMES.find(map => map.id === id);
-    const world = new World(theme ? themeSpawns(theme) : createSpawns(), theme?.props);
+    const world = new World(theme ? themeSpawns(theme) : createSpawns(), theme?.milestones);
     const city = new CityView(this.node, effect, world, theme);
     this.world.onCapture = undefined;
     this.world = world;

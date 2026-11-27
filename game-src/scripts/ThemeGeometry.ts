@@ -1,9 +1,16 @@
 import { Geometry } from './City';
-import { THEME_CELL } from './ThemeMaps';
+import { CYBER_CANAL, CYBER_RAIL_LINES, CYBER_STREET_PAINT, DESERT_CANYON,
+  DESERT_GORGE_WIDTH, DESERT_STREET_PAINT, FARM_CREEK, FARM_CREEK_WIDTH, FARM_STREET_PAINT,
+  RAIL_DECK, THEME_CELL, THEMES, districtAt } from './ThemeMaps';
 import type { ThemeMap } from './ThemeMaps';
 import type { Scenery } from './World';
 
 type Point = readonly [number, number];
+
+function blendColor(from: number, to: number, weight: number) {
+  const mix = (shift: number) => Math.round((from >> shift & 255)*(1-weight) + (to >> shift & 255)*weight);
+  return mix(16) << 16 | mix(8) << 8 | mix(0);
+}
 
 function ribbon(g: Geometry, a: Point, b: Point, y: number, width: number, color: number) {
   const [ax, az] = a, [bx, bz] = b;
@@ -24,13 +31,29 @@ function patch(g: Geometry, x: number, z: number, y: number, width: number, leng
 
 export function themeGround(theme: ThemeMap) {
   const g = new Geometry();
+  const cyber = theme.id === 'cyberpunk';
+  const desert = theme.id === 'desert';
+  const farm = theme.id === 'farm';
   g.plane(0,-.022,0,228,228,theme.ground);
-  const built = theme.id === 'cyberpunk' || theme.id === 'farm' || theme.id === 'space' || theme.id === 'ruins';
   for (const [row, cells] of theme.rows.entries()) {
     for (let col=0; col<cells.length; col++) {
       const x = (col-3)*THEME_CELL, z = (row-3)*THEME_CELL, tile = cells[col];
       const seed = row*3.1 + col*1.7;
       if (tile === '~') {
+        if (desert) {
+          const salt = row >= 5 && col >= 5;
+          const basin = salt ? 0xC1C8CE : 0x46988D;
+          const bed = salt ? 0xE5DDDB : 0x8FC296;
+          if (cells[col+1] === '~') ribbon(g,[x,z],[x+THEME_CELL,z],.001,22,bed);
+          if (theme.rows[row+1]?.[col] === '~') ribbon(g,[x,z],[x,z+THEME_CELL],.001,22,bed);
+          patch(g,x,z,.002,salt ? 17.4 : 16.3,15.8,bed,seed);
+          patch(g,x,z,.003,12.85,12.8,basin,seed+.65);
+          for (const side of [-1,0,1]) {
+            ribbon(g,[x-8,z+side*4],[x-2,z+side*4+1.5],.004,side ? .21 : .53,salt ? 0xF1EDE6 : 0x85C4AD);
+            ribbon(g,[x+2,z+side*4-2.7],[x+7,z+side*4-1.9],.0042,.23,salt ? 0xDBD7DE : 0x6FB7A6);
+          }
+          continue;
+        }
         patch(g,x,z,.001,15.2,14.4,theme.terrain,seed);
         if (cells[col+1] === '~') ribbon(g,[x,z],[x+THEME_CELL,z],.0007,16,theme.terrain);
         if (theme.rows[row+1]?.[col] === '~') ribbon(g,[x,z],[x,z+THEME_CELL],.0008,16,theme.terrain);
@@ -40,13 +63,21 @@ export function themeGround(theme: ThemeMap) {
         }
         continue;
       }
+      const { layout, floor, main, accent, col: centerCol, row: centerRow } = districtAt(theme,col,row);
+      const hub = col === centerCol && row === centerRow;
+      const pavingTrim = cyber || theme.landform ? blendColor(floor,accent,.57) : theme.path;
       if (theme.id === 'pirate') {
         patch(g,x,z,.002,14.7,13.5,0xEAD7A5,seed);
-        patch(g,x,z,.003,12.9,11.85,theme.patch,seed);
-      } else if (built) {
-        g.plane(x,.001,z,25.8,25.2,theme.patch);
+        patch(g,x,z,.003,12.9,11.85,floor,seed);
+      } else if (cyber) {
+        const slab = blendColor(floor,main,(row+col)%2 ? .18 : .34);
+        g.plane(x,.001,z,26.2,25.8,slab);
+        for (const side of [-1,1]) g.plane(x+side*12.45,.002,z,1.15,25.3,blendColor(slab,accent,.21));
+      } else if (farm || theme.id === 'space') {
+        g.plane(x,.001,z,THEME_CELL,THEME_CELL,farm ? blendColor(floor,main,(row+col)%2 ? .1 : .22) : floor);
       } else {
-        patch(g,x,z,.002,11.4+(tile === '*' ? 2 : 0),12.8,theme.patch,seed);
+        const spread = layout === 'grove' ? 12.8 : 11.4;
+        patch(g,x,z,.002,spread+(tile === '*' ? 2 : 0),12.8,desert || theme.landform ? floor : theme.patch,seed);
       }
 
       switch (theme.id) {
@@ -54,21 +85,31 @@ export function themeGround(theme: ThemeMap) {
       case 'forest':
         for (let i=0; i<6; i++) {
           patch(g,x+(i%3-1)*7.3,z+(i<3 ? -7 : 7),.004,2.6,1.3,
-            i%2 ? theme.ground : theme.patch,seed+i);
+            i%2 ? blendColor(floor,theme.ground,.58) : blendColor(floor,accent,.27),seed+i);
         }
         break;
       case 'desert':
-        for (let i=-2; i<=2; i++) {
-          ribbon(g,[x-10,z+i*2.4],[x-2,z+i*2.4-2.4],.005,.20,0xEACC94);
-          ribbon(g,[x-2,z+i*2.4-2.4],[x+9,z+i*2.4-1.0],.0052,.20,0xEACC94);
+        if (layout !== 'grove' && layout !== 'garden' && layout !== 'saltworks') {
+          const ridge = blendColor(floor,accent,.48);
+          const shadow = blendColor(floor,0x966244,.35);
+          for (const dz of [-7,2,8]) {
+            const dx = Math.sin(seed+dz)*2.3;
+            patch(g,x+dx,z+dz,.0043,9.3,2.65,ridge,seed+dz);
+            patch(g,x+dx-1.6,z+dz+.60,.0044,7.5,1.28,shadow,seed+dz+.6);
+          }
+        } else if (layout === 'grove') {
+          patch(g,x,z,.005,11.6,10.2,0x7EAC8F,seed);
+          patch(g,x-4,z+2,.0053,6.6,5.8,0x608F78,seed+2);
         }
         break;
       case 'cyberpunk':
-        for (const side of [-1,1]) {
-          g.plane(x+side*11.7,.005,z,.20,22.8,0xB37CB8);
-          g.plane(x,.0052,z+side*11.7,22.8,.20,0x69C3C7);
+        if (layout === 'court' || layout === 'lanes' || layout === 'terrace' || layout === 'yard') {
+          const strip = (row+col)%2 ? -1 : 1;
+          g.plane(x+strip*10.7,.005,z+3.2,2.65,12.2,blendColor(floor,accent,.23));
+          g.plane(x+strip*11.9,.0052,z+3.2,.18,12.2,pavingTrim);
+          g.plane(x-strip*6.2,.0054,z-7.8,8.7,5.0,blendColor(floor,theme.ground,.39));
+          for (const k of [-1,0,1]) g.plane(x-strip*6.2+k*2.1,.0057,z-7.8,.15,4.6,pavingTrim);
         }
-        g.plane(x,.0055,z,10.6,9.8,0x4A5275);
         break;
       case 'pirate':
         for (let i=-2; i<=2; i++) g.plane(x+i*.94,.006,z+4.3,.055,8.5,0xB39669);
@@ -82,7 +123,13 @@ export function themeGround(theme: ThemeMap) {
         ribbon(g,[x-2,z+4],[x+4.9,z+5.2],.0053,.42,0x866052);
         break;
       case 'farm':
-        for (let i=-4; i<=4; i++) g.plane(x+i*2.41,.005,z,.42,22.5,i%2 ? 0xC3A976 : 0x817254);
+        if (layout === 'lanes' || layout === 'grove' || layout === 'yard') {
+          for (let i=-4; i<=4; i++) {
+            const color = layout === 'grove' ? 0x729258 : layout === 'lanes' ? 0x617F66 : blendColor(floor,0x835F38,.43);
+            g.plane(x+i*2.43,.005,z,layout === 'grove' ? .94 : .51,22,color);
+            if (layout === 'grove') g.plane(x+i*2.43+.50,.0052,z,.12,21.5,0x729453);
+          }
+        }
         break;
       case 'space':
         if (tile === '*') {
@@ -96,21 +143,163 @@ export function themeGround(theme: ThemeMap) {
         }
         break;
       case 'ruins':
-        for (let i=-3; i<=3; i++) {
-          g.plane(x+i*2.9,.004,z,.055,21.8,0x8C896D);
-          g.plane(x,.0045,z+i*2.9,21.8,.055,0x8C896D);
+        if (layout === 'court' || layout === 'lanes') {
+          for (let i=-3; i<=3; i++) {
+            g.plane(x+i*2.9,.004,z,.055,21.8,0x8C896D);
+            g.plane(x,.0045,z+i*2.9,21.8,.055,0x8C896D);
+          }
         }
+        break;
+      }
+
+      switch (layout) {
+      case 'court': {
+        const span = hub ? 14.6 : 10.8;
+        g.plane(x,.0062,z,span,span,floor);
+        for (const offset of [-span*.46,span*.46]) {
+          g.plane(x+offset,.007,z,.19,span,pavingTrim);
+          g.plane(x,.0071,z+offset,span,.19,pavingTrim);
+        }
+        if (hub) {
+          g.disk(x,.0072,z,3.8,pavingTrim);
+          g.disk(x,.0076,z,3.5,floor);
+        }
+        break;
+      }
+      case 'lanes':
+        g.plane(x,.0062,z,9.2,26,floor);
+        for (const offset of [-3.8,3.8]) g.plane(x+offset,.007,z,.22,25.5,pavingTrim);
+        for (const offset of [-9,-3,3,9]) g.plane(x,.0071,z+offset,.14,2.8,pavingTrim);
+        break;
+      case 'grove':
+        for (const [dx,dz,w,l] of [[-6,-6,5,4],[6,-3,5.7,4],[-1,7,7,3.4]]) {
+          patch(g,x+dx,z+dz,.0062,w,l,floor,seed+dx);
+        }
+        break;
+      case 'yard':
+        g.plane(x,.0062,z,19.8,13.8,floor);
+        for (const offset of [-7,-3.5,0,3.5,7]) {
+          g.plane(x+offset,.007,z-4,.14,4.3,pavingTrim);
+          g.plane(x+offset,.007,z+4,.14,4.3,pavingTrim);
+        }
+        break;
+      case 'dock':
+        for (const offset of [-7,7]) {
+          g.plane(x,.0062,z+offset,22,4.8,floor);
+          for (let i=-4; i<=4; i++) g.plane(x+i*2.2,.007,z+offset,.10,4.6,theme.path);
+        }
+        g.plane(x,.0065,z,3.8,13.6,floor);
+        break;
+      case 'terrace':
+        for (const [dx,dz,w] of [[-2,-8,21],[2,0,21],[-2,8,19]]) {
+          g.plane(x+dx,.0062,z+dz,w,4.2,floor);
+          g.plane(x+dx,.007,z+dz+2,w,.22,pavingTrim);
+        }
+        break;
+      case 'alley':
+        g.plane(x,.0062,z,5.6,27,0x3F332D);
+        for (const dx of [-2.9,2.9]) g.plane(x+dx,.007,z,.22,27,0xEAB67A);
+        for (const dz of [-10,-5,0,5,10]) {
+          g.plane(x-4.8,.0065,z+dz,3.4,3.9,0x79513B);
+          g.plane(x+4.8,.0065,z+dz,3.4,3.9,0x79513B);
+        }
+        break;
+      case 'plaza':
+        g.plane(x,.0062,z,26,25.8,cyber ? 0x697289 : floor);
+        for (const dx of [-10,-5,0,5,10]) g.plane(x+dx,.0067,z,.078,25.7,cyber ? 0x42485F : pavingTrim);
+        for (const dz of [-10,-5,0,5,10]) g.plane(x,.0068,z+dz,25.7,.078,cyber ? 0x42485F : pavingTrim);
+        if (hub) {
+          g.disk(x,.0072,z,10.7,cyber ? 0x76644E : main,32);
+          g.disk(x,.0074,z,10.3,cyber ? 0xE9CE9C : accent,32);
+          g.disk(x,.0076,z,10.0,cyber ? 0x596478 : blendColor(floor,main,.33),32);
+          g.plane(x,.008,z+11.4,4.9,4.6,cyber ? 0x69768A : floor);
+        }
+        break;
+      case 'canal':
+        for (const dz of [-7,5]) {
+          g.plane(x,.0062,z+dz,24,6.9,0x3E7067);
+          for (const dx of [-9,-4.5,0,4.5,9]) g.plane(x+dx,.007,z+dz,.20,6.6,0xD5A570);
+        }
+        break;
+      case 'garden':
+        g.plane(x,.0062,z,24,24,desert ? 0x9FA778 : farm ? 0x849D68 : cyber ? 0x3A5B55 : floor);
+        for (const side of [-1,1]) {
+          g.plane(x+side*7,.0067,z,8,20,desert ? 0x788F63 : farm ? 0x999C7D : cyber ? 0x4C6961 : blendColor(floor,main,.40));
+          for (const dz of [-8,-4,0,4,8]) {
+            g.plane(x+side*7,.007,z+dz,6.4,desert ? .92 : farm ? 1.05 : .24,
+              desert ? 0xAFB184 : farm ? (dz%8 ? 0xB392BD : 0xD5B969) : cyber ? 0x709980 : pavingTrim);
+          }
+        }
+        g.plane(x,.0072,z,3.2,27,desert || farm ? 0xC7B58C : 0x76837D);
+        g.plane(x,.0073,z,25,2.8,desert || farm ? 0xC7B58C : 0x76837D);
+        if (desert) g.plane(x+2.2,.008,z,1.1,25,0x6EADA4);
+        break;
+      case 'saltworks':
+        patch(g,x,z,.005,13.0,13.0,desert ? 0xE5DBD1 : 0xBD9F62,seed);
+        for (const dx of [-8,0,8]) {
+          for (const dz of [-6,6]) {
+            g.plane(x+dx,.006,z+dz,6.9,9.9,desert ? 0xEDE5DA : 0xD5B16F);
+            const pale = (row + col + dx/8 + dz/6)%2;
+            const brine = desert ? (pale ? 0xBFC5D0 : 0xD3B9C1) : (pale ? 0xAC8D51 : 0xAA8061);
+            g.plane(x+dx,.0065,z+dz,5.9,8.4,brine);
+          }
+        }
+        g.plane(x,.007,z,23.0,1.35,0xCABBA8);
+        break;
+      case 'canyon':
+        for (const dz of [-7,5]) {
+          patch(g,x-3,z+dz,.0052,11.2,4.2,desert ? 0xC77F61 : floor,seed+dz);
+          patch(g,x+2,z+dz+.8,.0054,10.6,1.2,desert ? 0xA8604C : blendColor(floor,0x5E576E,.44),seed+dz+.3);
+        }
+        break;
+      case 'farmMarket':
+        g.plane(x,.0062,z,24.5,23.2,0xD6AA82);
+        for (const dz of [-8,-4,0,4,8]) {
+          g.plane(x,.0071,z+dz,24.3,.14,0xAA8067);
+          for (const dx of [-9,-3,3,9]) g.plane(x+dx,.0073,z+dz-1.9,.15,3.9,0xBC8A71);
+        }
+        g.plane(x,.0074,z,4.1,23.2,0xE5C19B);
+        break;
+      case 'fishPonds':
+        patch(g,x+3.5,z,.0056,7.7,11.5,0xA1BD9B,seed);
+        patch(g,x+3.3,z,.0061,6.6,10.1,0x6CABA5,seed);
+        for (const dz of [-6,0,6]) g.plane(x+4.45,.007,z+dz,4.1,.20,0xA6CEC1);
+        g.plane(x-4.1,.0072,z,1.9,25.5,0xD0BB90);
         break;
       }
     }
   }
+  if (theme.landform) {
+    const { path, width, surface, edge, bed, trim } = theme.landform;
+    for (let i=1; i<path.length; i++) {
+      const a = path[i-1], b = path[i];
+      ribbon(g,a,b,.0081,width+2.7,edge);
+      ribbon(g,a,b,.0083,width,bed);
+      g.disk(a[0],.00814,a[1],width*.5+1.35,edge,14);
+      g.disk(a[0],.00835,a[1],width*.5,bed,14);
+      const length = Math.hypot(b[0]-a[0],b[1]-a[1]);
+      const dx = (b[0]-a[0])/length, dz = (b[1]-a[1])/length;
+      for (let s=2.7; s<length-1.4; s+=surface === 'reef' ? 5.5 : 4.8) {
+        const x = a[0]+dx*s, z = a[1]+dz*s;
+        const reach = surface === 'glacier' ? width*.32 : width*.20;
+        if (surface === 'moonway' || surface === 'lava') {
+          ribbon(g,[x-dx,z-dz],[x+dx,z+dz],.00855,.25,trim);
+        } else {
+          ribbon(g,[x-dz*reach,z+dx*reach],[x+dz*reach+dx*.75,z-dx*reach+dz*.75],.00855,.16,trim);
+        }
+      }
+    }
+    const [x,z] = path[path.length-1];
+    g.disk(x,.00814,z,width*.5+1.35,edge,14);
+    g.disk(x,.00835,z,width*.5,bed,14);
+  }
   for (const path of theme.paths) {
-    const width = theme.id === 'cyberpunk' ? 6.0 : theme.id === 'pirate' ? 3.8 : 2.55;
+    const width = cyber ? 6.0 : theme.id === 'pirate' ? 3.8 : 2.55;
     for (let i=1; i<path.length; i++) {
       const a = path[i-1], b = path[i];
       ribbon(g,a,b,.010,width,theme.path);
       g.disk(a[0],.0101,a[1],width/2,theme.path,12);
-      if (theme.id === 'pirate' || theme.id === 'cyberpunk' || theme.id === 'space') {
+      if (theme.id === 'pirate' || cyber || theme.id === 'space') {
         const dx = b[0]-a[0], dz = b[1]-a[1], length = Math.hypot(dx,dz);
         for (let t=1.25; t<length; t+=theme.id === 'pirate' ? 1.2 : 3.4) {
           const x = a[0]+dx*t/length, z = a[1]+dz*t/length;
@@ -119,18 +308,108 @@ export function themeGround(theme: ThemeMap) {
               [x+dz*.47*width/length,z-dx*.47*width/length],.012,.08,0xD0AD7F);
           } else {
             ribbon(g,[x-dx*.48/length,z-dz*.48/length],
-              [x+dx*.48/length,z+dz*.48/length],.012,.14,theme.accent);
+              [x+dx*.48/length,z+dz*.48/length],.012,.14,cyber ? 0xD2BC9F : theme.accent);
           }
         }
+      }
+    }
+  }
+  if (desert) {
+    const gorgeLayers = [[15.8,.0126,0xBD7B56],[11.7,.0128,0x9A543E],[DESERT_GORGE_WIDTH,.013,0x70443E]] as const;
+    for (const [width,y,color] of gorgeLayers) {
+      for (let i=1; i<DESERT_CANYON.length; i++) {
+        const a = DESERT_CANYON[i-1], b = DESERT_CANYON[i];
+        ribbon(g,a,b,y,width,color);
+        g.disk(a[0],y+.00005,a[1],width/2,color,16);
+      }
+      const [x,z] = DESERT_CANYON[DESERT_CANYON.length-1];
+      g.disk(x,y+.00005,z,width/2,color,16);
+    }
+    for (let i=1; i<DESERT_CANYON.length; i++) {
+      const a = DESERT_CANYON[i-1], b = DESERT_CANYON[i];
+      const length = Math.hypot(b[0]-a[0],b[1]-a[1]), dx = (b[0]-a[0])/length, dz = (b[1]-a[1])/length;
+      for (const side of [-1,1]) {
+        const shift = side*5.24;
+        ribbon(g,[a[0]+dx*2+dz*shift,a[1]+dz*2-dx*shift],
+          [b[0]-dx*2+dz*shift,b[1]-dz*2-dx*shift],.0133,.40,0xDC9A6C);
+      }
+    }
+  }
+  if (farm) {
+    const creekLayers = [[FARM_CREEK_WIDTH+2.9,.0125,0xC2BD94],
+      [FARM_CREEK_WIDTH+1.0,.0127,0x84BAA9],[FARM_CREEK_WIDTH,.013,0x569E9B]] as const;
+    for (const [width,y,color] of creekLayers) {
+      for (let i=1; i<FARM_CREEK.length; i++) {
+        const a = FARM_CREEK[i-1], b = FARM_CREEK[i];
+        ribbon(g,a,b,y,width,color);
+        g.disk(a[0],y+.00005,a[1],width/2,color,12);
+      }
+    }
+    for (let i=1; i<FARM_CREEK.length; i++) {
+      const a = FARM_CREEK[i-1], b = FARM_CREEK[i];
+      for (const fraction of [.28,.66]) {
+        const x = a[0]+(b[0]-a[0])*fraction, z = a[1]+(b[1]-a[1])*fraction;
+        g.plane(x,.0134,z,.21,2.2,0x8BC6B7);
+      }
+    }
+  }
+  if (cyber) {
+    const { x, from, to, width } = CYBER_CANAL;
+    const middle = (from+to)*.5;
+    g.plane(x,.0082,middle,width+.9,to-from,0x263747);
+    g.plane(x,.0085,middle,width,to-from,0x345D6A);
+    for (const side of [-1,1]) g.plane(x+side*(width*.5+.15),.0088,middle,.18,to-from,0x6A9D9F);
+    for (let z=from+3; z<to-1; z+=3.6) g.plane(x+Math.sin(z)*.7,.009,z,1.7,.14,0x5A8F99);
+    for (const z of [28,56,84]) {
+      g.plane(x,.013,z,width+2,3.2,0x596777);
+      for (const side of [-1,1]) g.plane(x,.014,z+side*1.45,width+2,.16,0xE8B980);
+    }
+    const walkways: readonly (readonly Point[])[] = [
+      [[-56,-76],[-56,-14]],
+      [[28,-80],[28,-72],[56,-72],[56,-64]],
+      [[33,-28],[54,-28]],
+      [[61,56],[77,56]],
+    ];
+    for (const path of walkways) {
+      for (let i=1; i<path.length; i++) ribbon(g,path[i-1],path[i],.0095,2.5,0x776B7F);
+    }
+    for (const [index, line] of CYBER_RAIL_LINES.entries()) {
+      const { from: railFrom, to: railTo, dx, dz, accent, paving } = line;
+      const extension = index === 0 ? 7 : 1.8;
+      const underpass: Point = [railTo[0]+dx*extension,railTo[1]+dz*extension];
+      ribbon(g,railFrom,underpass,.008,10.8,paving);
+      const edge = blendColor(paving,accent,.6);
+      for (const side of [-4.8,4.8]) {
+        ribbon(g,[railFrom[0]+dz*side,railFrom[1]-dx*side],
+          [underpass[0]+dz*side,underpass[1]-dx*side],.0081,.18,edge);
+      }
+      for (let s=2; s<line.length; s+=2.8) {
+        const x = railFrom[0]+dx*s, z = railFrom[1]+dz*s;
+        ribbon(g,[x-dx*.45,z-dz*.45],[x+dx*.45,z+dz*.45],.0084,.14,edge);
       }
     }
   }
   return g.data;
 }
 
-export function sceneryGeometry(form: Scenery) {
+export function sceneryMeshKey(form: Scenery, tint: number) {
+  return tint ? `${form.id}@${tint}` : form.id;
+}
+
+export function sceneryGeometry(form: Scenery, tint = 0) {
   const g = new Geometry();
-  const { width, height, length, main, accent } = form;
+  const { width, height, length } = form;
+  const rail = form.id.startsWith('cyberpunk-rail-') ? CYBER_RAIL_LINES[tint-1] : undefined;
+  const street = !rail && form.id.startsWith('cyberpunk-') ? CYBER_STREET_PAINT[tint-1] :
+    form.id.startsWith('desert-') ? DESERT_STREET_PAINT[tint-1] :
+    form.id.startsWith('farm-') ? FARM_STREET_PAINT[tint-1] : undefined;
+  const district = tint && !rail && !street
+    ? THEMES.find(theme => form.id.startsWith(theme.id+'-'))?.districts[tint-1] : undefined;
+  const trackPart = rail && form.shape.startsWith('rail');
+  const main = rail ? (trackPart ? rail.main : blendColor(form.main,rail.main,.54)) :
+    street?.[0] ?? (district ? blendColor(form.main,district.main,.62) : form.main);
+  const accent = rail ? (trackPart ? rail.accent : blendColor(form.accent,rail.accent,.62)) :
+    street?.[1] ?? (district ? blendColor(form.accent,district.accent,.65) : form.accent);
   const span = Math.min(width,length);
   const wood = 0x8E6E57, dark = 0x4F5662, cloth = 0xE3D1AB;
   const b = (x: number,y: number,z: number,w: number,h: number,l: number,color = main, surface = 0) =>
@@ -330,6 +609,906 @@ export function sceneryGeometry(form: Scenery) {
     b(0,.55,.27,.085,.08,.14,accent);
     b(0,.47,0,.53,.057,.53,accent);
     break;
+  case 'basket':
+    c(0,0,0,.34,.47,.59);
+    c(0,.58,0,.49,.49,.10,accent);
+    b(0,.88,0,.76,.11,.12,accent);
+    for (const x of [-.33,.33]) b(x,.59,0,.10,.35,.12,accent);
+    break;
+  case 'pot':
+    c(0,0,0,.28,.43,.26);
+    c(0,.26,0,.43,.37,.41);
+    c(0,.67,0,.37,.23,.16);
+    c(0,.83,0,.26,.26,.12,accent);
+    break;
+  case 'rug':
+    b(0,0,0,.98,.63,.90);
+    for (const z of [-.32,0,.32]) b(0,.63,z,.94,.14,.14,accent);
+    for (const x of [-.32,0,.32]) for (const z of [-.46,.46]) b(x,0,z,.09,.37,.07,accent);
+    break;
+  case 'fence':
+    for (const x of [-.43,0,.43]) b(x,0,0,.13,.95,.27);
+    for (const y of [.26,.65]) b(0,y,0,1,.13,.13,accent);
+    break;
+  case 'trough':
+    for (const x of [-.33,.33]) b(x,0,0,.13,.25,.76,wood);
+    b(0,.24,0,.87,.33,.71);
+    for (const z of [-.39,.39]) b(0,.53,z,1,.44,.17,accent);
+    for (const x of [-.45,.45]) b(x,.53,0,.10,.44,.68,accent);
+    break;
+  case 'animal':
+    b(0,.30,-.10,.69,.42,.70,accent);
+    for (const x of [-.24,.24]) for (const z of [-.31,.17]) b(x,0,z,.18,.34,.13);
+    b(0,.56,.26,.39,.36,.23);
+    b(0,.62,.41,.44,.21,.18);
+    for (const x of [-.21,.21]) b(x,.87,.29,.17,.12,.15,accent);
+    b(0,.39,-.46,.16,.30,.08);
+    break;
+  case 'wagon':
+    b(0,.21,-.08,.88,.31,.75);
+    b(0,.51,-.04,.82,.18,.65,accent);
+    b(0,.15,.32,.52,.11,.33,wood);
+    for (const x of [-.43,.43]) for (const z of [-.31,.15]) b(x,0,z,.13,.39,.32,dark);
+    roof(.65,.79,.35,.72,accent);
+    break;
+  case 'bench':
+    for (const x of [-.33,.33]) b(x,0,0,.11,.42,.80,wood);
+    b(0,.37,0,1,.15,.93);
+    b(0,.49,-.38,.93,.45,.17,accent);
+    break;
+  case 'well':
+    c(0,0,0,.44,.45,.36,main,10);
+    c(0,.36,0,.39,.39,.06,0x556F77,10);
+    for (const x of [-.37,.37]) b(x,.12,0,.09,.63,.12,wood);
+    roof(.71,.94,.29,.78);
+    break;
+  case 'palm':
+    c(0,0,0,.14,.06,.74,wood);
+    for (const [x,z] of [[1,0],[0,1],[-1,0],[0,-1]]) {
+      b(.23*x,.78,.23*z,x ? .51 : .18,.075,z ? .51 : .18,main);
+      b(.37*x,.68,.37*z,x ? .23 : .14,.10,z ? .23 : .14,accent);
+    }
+    c(0,.80,0,.21,.04,.19,main);
+    break;
+  case 'flag':
+    c(-.27,0,0,.13,.06,.87,wood,5);
+    b(.08,.56,0,.67,.40,.16,accent);
+    break;
+  case 'lodge':
+    for (const x of [-.37,.37]) for (const z of [-.30,.30]) b(x,0,z,.13,.22,.13,wood);
+    b(0,.20,0,.98,.075,.99,wood);
+    b(0,.275,-.07,.76,.47,.74);
+    roof(.74,1,.25,.91);
+    b(0,.28,.315,.28,.29,.043,wood);
+    for (const x of [-.24,.24]) b(x,.49,.315,.15,.14,.033,cloth,3);
+    b(0,0,.46,.38,.10,.08,wood);
+    b(0,.10,.40,.38,.10,.14,accent);
+    break;
+  case 'cottage':
+    b(-.09,0,-.06,.72,.61,.73);
+    g.gableRoof(-.09*width,.61*height,-.06*length,.84*width,.36*height,.86*length,accent);
+    b(.26,0,.28,.43,.34,.38,accent);
+    b(.26,.34,.28,.48,.075,.43,wood);
+    b(-.10,0,.321,.19,.33,.035,wood);
+    b(-.32,.33,.321,.18,.15,.04,cloth,3);
+    break;
+  case 'hall':
+    b(0,0,0,1,.10,.96,accent);
+    b(0,.10,-.12,.89,.59,.68);
+    for (const x of [-.36,-.12,.12,.36]) {
+      b(x,.11,.37,.12,.59,.12,accent);
+      b(x,.37,.228,.15,.20,.028,0x758E99,3);
+    }
+    roof(.67,1,.33,.98);
+    break;
+  case 'bridge':
+    b(0,.38,0,.98,.16,.79);
+    for (const x of [-.39,.39]) b(x,0,0,.17,.39,.75,wood);
+    for (const z of [-.43,.43]) {
+      for (const x of [-.42,0,.42]) b(x,.46,z,.086,.45,.09,wood);
+      b(0,.78,z,1,.13,.12,accent);
+    }
+    break;
+  case 'waterwheel':
+    b(.18,0,-.07,.53,.63,.81);
+    g.gableRoof(.18*width,.61*height,-.07*length,.60*width,.37*height,.90*length,accent);
+    for (let step=0; step<8; step++) {
+      const angle = step*Math.PI/4;
+      b(-.32, .41 + Math.sin(angle)*.30, .08 + Math.cos(angle)*.29,.24,.17,.17,accent);
+    }
+    b(-.31,.32,.08,.21,.19,.20,wood);
+    b(-.32,.40,.08,.09,.082,.66,wood);
+    b(-.32,.10,.08,.09,.66,.082,wood);
+    break;
+  case 'lighthouse':
+    c(0,0,0,.45,.39,.14,accent,10);
+    c(0,.14,0,.37,.23,.52,main,10);
+    c(0,.55,0,.27,.26,.10,accent,10);
+    c(0,.66,0,.38,.38,.08,wood,10);
+    c(0,.73,0,.25,.25,.14,0xF5D0A0,10);
+    c(0,.87,0,.32,.05,.13,accent,10);
+    break;
+  case 'fort':
+    b(0,0,0,.99,.17,.99);
+    b(0,.17,0,.73,.40,.74,accent);
+    b(0,.57,-.06,.39,.25,.37);
+    b(0,.16,.377,.27,.30,.038,dark);
+    for (const x of [-.37,.37]) for (const z of [-.37,.37]) {
+      b(x,.16,z,.24,.61,.24);
+      b(x,.77,z,.28,.10,.28,accent);
+      b(x,.87,z,.16,.13,.17,accent);
+    }
+    break;
+  case 'hangar':
+    b(0,0,0,.95,.49,.90);
+    roof(.48,1,.34,.96);
+    b(0,.017,.455,.73,.41,.035,dark);
+    for (const x of [-.29,0,.29]) b(x,.025,.477,.055,.39,.037,accent);
+    b(0,.71,-.29,.12,.25,.12,accent);
+    break;
+  case 'factory':
+    b(0,0,0,.95,.45,.93);
+    for (const x of [-.27,.27]) {
+      g.gableRoof(x*width,.45*height,.095*length,.45*width,.25*height,.77*length,accent);
+      b(x,.08,.47,.26,.20,.049,dark,3);
+      c(x,.45,-.30,.121,.096,x<0 ? .55 : .41,main);
+      c(x,x<0 ? .94 : .80,-.30,.123,.123,.057,accent);
+    }
+    break;
+  case 'crane':
+    b(-.28,0,0,.35,.17,.66,dark);
+    b(-.28,.15,0,.19,.76,.19);
+    b(0,.78,0,.98,.13,.16,accent);
+    b(-.32,.80,-.19,.29,.17,.31);
+    b(.43,.38,0,.038,.44,.045,dark);
+    b(.37,.32,0,.15,.085,.087,accent);
+    break;
+  case 'marketHall':
+    b(0,0,0,1,.12,.94,wood);
+    b(0,.12,-.20,.92,.54,.54);
+    roof(.63,1,.37,1);
+    for (const x of [-.37,-.12,.12,.37]) {
+      b(x,.12,.38,.065,.50,.065,wood);
+      b(x,.49,.37,.22,.08,.26,x<0 ? accent : cloth);
+      b(x,.20,.21,.15,.16,.074,accent);
+    }
+    break;
+  case 'greenhouse':
+    b(0,0,0,1,.13,1);
+    b(0,.13,0,.94,.53,.92,accent,3);
+    roof(.65,.99,.35,.98,0x9EBFB5);
+    for (const z of [-.45,-.14,.14,.45]) {
+      for (const x of [-.46,.46]) b(x,.15,z,.049,.52,.038);
+      b(0,.61,z,1,.054,.043);
+    }
+    b(0,.13,.47,.21,.43,.046,main,3);
+    break;
+  case 'panels':
+    for (const x of [-.30,.30]) b(x,0,0,.085,.57,.25,main);
+    for (const x of [-.25,.25]) {
+      b(x,.37,.24,.45,.08,.45,main,3);
+      b(x,.56,-.23,.45,.08,.45,main,3);
+      for (const z of [-.40,-.23,-.05,.06,.23,.41]) b(x,z<0 ? .64 : .45,z,.44,.027,.035,accent);
+    }
+    break;
+  case 'satellite':
+    c(0,0,0,.28,.25,.15);
+    c(0,.15,0,.15,.09,.32);
+    c(0,.47,0,.20,.42,.19,main,10);
+    c(0,.66,0,.43,.43,.053,accent,10);
+    c(0,.71,0,.25,.16,.047,dark,10);
+    b(0,.71,0,.046,.26,.052,accent);
+    break;
+  case 'capsule':
+    b(0,0,0,.85,.17,.84,dark);
+    c(0,.17,0,.39,.41,.49,main,8);
+    c(0,.66,0,.41,.22,.32,accent,8);
+    b(0,.32,.37,.37,.23,.057,0x6DABB5,3);
+    break;
+  case 'tank':
+    c(0,0,0,.49,.47,.12,accent);
+    c(0,.12,0,.44,.44,.66,main,10);
+    c(0,.78,0,.44,.23,.17,accent,10);
+    b(.34,.25,.23,.18,.05,.17,dark);
+    for (const y of [.29,.61]) c(0,y,0,.461,.46,.064,accent,10);
+    break;
+  case 'generator':
+    b(0,0,0,.94,.72,.93);
+    b(0,.72,0,1,.22,1,accent);
+    b(0,.32,.47,.64,.25,.043,dark,3);
+    for (const z of [-.27,0,.27]) b(.48,.21,z,.039,.37,.10,accent);
+    break;
+  case 'gate':
+    for (const x of [-.34,.34]) {
+      b(x,0,0,.32,.70,.81);
+      b(x,.52,.412,.15,.13,.03,accent);
+      b(x,.68,0,.36,.10,.88,accent);
+    }
+    b(0,.64,0,.75,.12,.62);
+    roof(.75,1,.25,.98);
+    break;
+  case 'obelisk':
+    b(0,0,0,.99,.14,.97);
+    c(0,.14,0,.41,.25,.65,main,4);
+    c(0,.79,0,.25,.02,.21,accent,4);
+    b(0,.40,.246,.15,.27,.026,accent);
+    break;
+  case 'fountain':
+    c(0,0,0,.49,.49,.20,main,12);
+    c(0,.20,0,.47,.46,.07,accent,12);
+    c(0,.27,0,.38,.38,.025,0x649EA9,12);
+    c(0,.29,0,.14,.09,.31,main);
+    c(0,.60,0,.14,.31,.13,accent,9);
+    c(0,.73,0,.29,.29,.025,0x86BAC4,9);
+    c(0,.75,0,.07,.025,.25,0x86BAC4,5);
+    break;
+  case 'statue':
+    b(0,0,0,.99,.20,.89,accent);
+    for (const x of [-.17,.17]) b(x,.20,0,.19,.32,.26);
+    b(0,.49,0,.49,.28,.36);
+    b(-.25,.52,0,.17,.22,.27,accent);
+    b(.29,.62,.03,.16,.29,.21);
+    c(0,.77,0,.22,.16,.22,accent,6);
+    break;
+  case 'pergola':
+    for (const x of [-.40,.40]) for (const z of [-.39,.39]) b(x,0,z,.08,.86,.08);
+    for (const z of [-.39,.39]) b(0,.78,z,.95,.11,.11,wood);
+    for (const x of [-.42,-.21,0,.21,.42]) b(x,.88,0,.07,.11,1,accent);
+    break;
+  case 'brazier':
+    c(0,0,0,.35,.18,.28);
+    c(0,.28,0,.20,.46,.30);
+    c(0,.58,0,.47,.45,.07,dark);
+    c(0,.65,0,.29,.05,.35,accent,5);
+    break;
+  case 'tram':
+    b(0,.10,0,.91,.71,.94,main,2);
+    b(0,.80,0,.98,.18,.87,accent);
+    for (const x of [-.46,.46]) for (const z of [-.28,0,.28]) b(x,.44,z,.049,.26,.19,0x729AAE,3);
+    for (const z of [-.30,.30]) b(0,0,z,.85,.15,.23,dark);
+    b(0,.42,.48,.64,.23,.034,0x729AAE,3);
+    break;
+  case 'sign':
+    b(0,0,0,.55,.14,.92);
+    for (const x of [-.27,.27]) b(x,.14,0,.11,.67,.14);
+    b(0,.54,0,1,.45,.27,accent);
+    for (const y of [.64,.80]) b(0,y,.142,.66,.055,.047,main);
+    break;
+  case 'pipe':
+    c(-.27,0,0,.21,.21,.12,dark);
+    c(-.27,.12,0,.15,.15,.70);
+    b(.04,.66,0,.56,.17,.30);
+    c(.34,.53,0,.16,.16,.38,accent);
+    break;
+  case 'shrub':
+    for (const x of [-.27,0,.27]) {
+      c(x,0,0,.14,.24,.35);
+      c(x,.35,0,.22,.05,x ? .40 : .65,accent,6);
+    }
+    break;
+  case 'platform':
+    b(0,0,0,.40,.20,.49);
+    for (const x of [-.37,.37]) for (const z of [-.36,.36]) b(x,0,z,.14,.56,.13);
+    b(0,.53,0,.99,.18,.93,accent);
+    for (const x of [-.44,.44]) b(x,.70,0,.09,.29,.93);
+    b(0,.70,-.43,.82,.29,.08);
+    break;
+  case 'raft':
+    for (const x of [-.37,-.19,0,.19,.37]) b(x,0,0,.18,.39,.97);
+    for (const z of [-.31,.31]) b(0,.41,z,.97,.12,.14,accent);
+    b(-.28,.43,.12,.09,.56,.09,wood);
+    b(-.03,.60,.12,.46,.37,.13,accent);
+    break;
+  case 'robot':
+    for (const x of [-.27,.27]) b(x,0,0,.20,.25,.77,dark);
+    b(0,.22,0,.73,.34,.64);
+    c(-.15,.53,0,.13,.10,.37);
+    b(.08,.77,0,.59,.16,.23,accent);
+    b(.36,.44,0,.16,.35,.22,accent);
+    b(.28,.42,.12,.11,.18,.10,0xBDDAD3);
+    break;
+  case 'motorbike':
+    for (const z of [-.36,.35]) {
+      b(0,0,z,.64,.42,.24,dark);
+      b(0,.12,z,.73,.16,.15,main,2);
+    }
+    b(0,.28,-.02,.64,.27,.77,main,2);
+    b(0,.53,-.16,.67,.16,.33,dark);
+    b(0,.46,.27,.53,.32,.22,main,2);
+    b(0,.73,.26,1,.09,.17,accent);
+    b(0,.60,.398,.41,.09,.032,0xFFF0C8);
+    break;
+  case 'droneDock':
+    b(0,0,0,.98,.22,.97,dark);
+    b(0,.20,0,.79,.24,.74,main);
+    b(0,.44,0,.68,.06,.64,accent);
+    for (const x of [-.32,.32]) for (const z of [-.28,.28]) b(x,.49,z,.13,.14,.13,0xB9E9DF);
+    b(0,.54,0,.35,.15,.47,dark);
+    b(0,.62,0,.91,.065,.15,main);
+    for (const x of [-.42,.42]) c(x,.68,0,.075,.075,.07,accent);
+    b(0,.45,.26,.13,.11,.13,accent);
+    break;
+  case 'workshop':
+    b(0,0,0,.98,.09,.97,dark);
+    b(0,.09,-.04,.93,.48,.89);
+    b(.13,.56,-.17,.64,.33,.65);
+    b(.13,.89,-.17,.70,.09,.71,dark);
+    b(-.03,.08,.412,.62,.44,.051,0x505267);
+    for (const y of [.15,.23,.31,.39]) b(-.03,y,.446,.56,.022,.015,main);
+    b(-.03,.52,.438,.82,.075,.08,accent);
+    b(.15,.67,.164,.52,.14,.04,0x66828D,3);
+    b(-.36,.57,-.30,.14,.25,.22,accent,2);
+    break;
+  case 'locker':
+    b(0,0,0,.88,.91,.88);
+    b(0,.91,0,.97,.085,.91,accent);
+    for (const x of [-.24,.24]) for (const y of [.15,.51]) {
+      b(x,y,.446,.36,.30,.048,0x5B7080);
+      b(x+.103,y+.11,.472,.045,.055,.018,accent);
+    }
+    break;
+  case 'turnstile':
+    for (const x of [-.33,.33]) {
+      b(x,0,0,.29,.86,.89,main,2);
+      b(x,.86,0,.29,.12,.83,accent);
+      b(x,.57,.45,.13,.15,.04,0x6AA0A4,3);
+    }
+    b(0,.50,0,.57,.07,.12,accent);
+    break;
+  case 'hologram': {
+    const rings = [[.31,.25,-.15],[.39,.29,0],[.28,.23,.16]];
+    c(0,0,0,.48,.48,.12,main,10);
+    c(0,.12,0,.39,.28,.14,accent,10);
+    for (const [rx,ry,z] of rings) {
+      const point = (angle: number, inset: number) =>
+        [(Math.cos(angle)*(rx-inset)+Math.sin(angle)*z)*width,
+          (.61+Math.sin(angle)*(ry-inset))*height,(z+Math.cos(angle)*.16)*length];
+      for (let i=0; i<12; i++) {
+        const a = i*Math.PI/6, next = (i+1)*Math.PI/6;
+        const corners = [point(a,0),point(next,0),point(next,.031),point(a,.031)];
+        g.face(([] as number[]).concat(...corners),accent);
+        g.face(([] as number[]).concat(...corners.reverse()),accent);
+      }
+    }
+    break;
+  }
+  case 'office':
+    b(0,0,0,1,.10,.99,dark);
+    b(.03,.10,-.02,.77,.72,.74,main);
+    b(.03,.82,-.02,.68,.13,.68);
+    b(.29,.15,.27,.33,.37,.43,main,2);
+    for (const y of [.18,.31,.44,.57,.70]) {
+      b(.03,y,.357,.67,.079,.049,accent,3);
+      b(.426,y,-.02,.056,.079,.64,accent,3);
+    }
+    b(.03,.95,-.02,.42,.05,.38,accent);
+    break;
+  case 'headquarters': {
+    const facade = 0x303A51, glint = 0x516982, seam = 0x5E8093;
+    b(0,0,0,1,.028,1,0x242E45);
+    b(0,.028,0,.97,.014,.98,accent);
+    b(0,.042,0,.85,.087,.82,glint,3);
+    b(0,.129,0,.94,.022,.90,main);
+    b(0,.049,.435,.40,.054,.077,0xA9DBDA,3);
+    b(-.205,.151,-.05,.43,.64,.69,facade);
+    b(.17,.151,.04,.53,.57,.67,main);
+    b(-.195,.791,-.07,.37,.126,.58,facade);
+    b(.155,.721,.045,.43,.101,.56,glint);
+    b(-.195,.907,-.07,.25,.047,.43,main);
+    b(.155,.814,.045,.32,.020,.45,accent);
+    b(0,.59,0,.84,.060,.74,0x262F46);
+    b(0,.637,0,.85,.014,.75,seam);
+    for (const y of [.18,.23,.28,.33,.38,.43,.48,.53,.69]) {
+      b(-.208,y,.300,.365,.018,.024,glint,3);
+      b(.172,y,.379,.435,.018,.018,glint,3);
+      b(.441,y,.04,.016,.018,.55,glint,3);
+    }
+    for (const y of [.77,.83,.88]) b(-.195,y,.225,.29,.016,.024,glint,3);
+    b(-.405,.16,.308,.025,.61,.024,accent);
+    b(.389,.158,.381,.022,.53,.026,accent);
+    b(.443,.156,.268,.034,.54,.027,seam);
+    b(-.188,.953,-.085,.035,.043,.036,0xD4F1E9);
+    b(-.188,.991,-.085,.078,.009,.065,accent);
+    break;
+  }
+  case 'cargo':
+    b(0,0,0,.95,.91,.92);
+    for (const x of [-.25,0,.25]) {
+      for (const z of [-.466,.466]) b(x,.12,z,.035,.68,.022,accent);
+    }
+    b(0,.885,0,.99,.105,.96,dark);
+    b(.482,.19,0,.025,.61,.52,main,2);
+    break;
+  case 'forklift':
+    b(0,.18,-.12,.83,.32,.63);
+    for (const x of [-.43,.43]) for (const z of [-.33,.11]) b(x,0,z,.12,.28,.22,dark);
+    for (const x of [-.24,.24]) {
+      b(x,.43,-.13,.065,.44,.16,dark);
+      b(x,.095,.36,.073,.070,.28,accent);
+      b(x,.17,.23,.080,.82,.10,main);
+    }
+    b(0,.87,-.17,.64,.10,.49,accent);
+    b(0,.51,-.10,.48,.22,.38,0x7CB3B3,3);
+    break;
+  case 'pumpStation':
+    b(0,0,0,.97,.14,.95,dark);
+    b(-.23,.14,-.13,.47,.53,.62);
+    c(.22,.14,-.09,.20,.20,.70,main,9);
+    c(.22,.81,-.09,.20,.18,.16,accent,9);
+    for (const x of [-.26,.20]) {
+      b(x,.13,.26,.19,.16,.43,accent);
+      b(x,.16,.425,.16,.31,.13,main,2);
+    }
+    break;
+  case 'gantry':
+    for (const x of [-.40,.40]) {
+      for (const z of [-.28,.28]) b(x,0,z,.13,.91,.14);
+      b(x,.12,0,.17,.11,.88,dark);
+    }
+    for (const z of [-.25,.25]) b(0,.86,z,1,.14,.19,accent);
+    b(.15,.80,0,.20,.15,.57,dark);
+    b(.16,.44,0,.032,.38,.040,accent);
+    b(.16,.30,0,.19,.15,.30,main);
+    break;
+  case 'growRack':
+    b(0,0,0,.95,.10,.94,dark);
+    b(0,.10,-.24,.66,.83,.45,main,3);
+    for (const y of [.10,.37,.64]) {
+      b(0,y,0,.96,.063,.93,main);
+      b(0,y+.047,.29,.87,.095,.30,0x426456);
+      for (const x of [-.30,0,.30]) c(x,y+.13,.29,.10,.069,.105,accent,6);
+    }
+    for (const x of [-.43,.43]) b(x,.12,.35,.065,.83,.065,accent);
+    b(0,.91,0,1,.078,.93,0x7CB3B3,3);
+    break;
+  case 'railPier':
+    b(0,0,0,1,.090,.99,0x303A4D);
+    b(0,.09,0,.69,.73,.73,main);
+    b(0,.81,0,.94,.11,.94,main);
+    b(0,.92,0,.94,.07,.92,accent,2);
+    for (const x of [-.24,.24]) b(x,.16,.374,.065,.60,.025,0x6D909F);
+    break;
+  case 'railGuideway':
+    b(0,.88,0,.87,.088,.998,main);
+    b(0,.968,0,.92,.018,.998,blendColor(main,0x252937,.68));
+    for (const x of [-.44,.44]) {
+      b(x,.943,0,.116,.037,1,main);
+      b(x,.977,0,.078,.021,1,accent);
+    }
+    for (const x of [-.25,.25]) b(x,.984,0,.051,.016,1,blendColor(main,accent,.73));
+    for (const z of [-.35,-.11,.11,.35]) b(0,.985,z,.48,.009,.027,0x626A7E);
+    break;
+  case 'railTrain': {
+    const floor = (RAIL_DECK + .045)/height;
+    for (const z of [-.247,.247]) {
+      b(0,floor,z,.90,.116,.476,0x3B4A63);
+      b(0,floor+.10,z,.94,.104,.467,main,2);
+      b(0,floor+.203,z,.84,.058,.422,accent,2);
+      for (const side of [-1,1]) {
+        for (const offset of [-.12,.04,.16]) b(side*.473,floor+.115,z+offset,.049,.075,.075,0x82ABB6,3);
+        b(side*.466,floor+.066,z,.042,.018,.435,accent);
+      }
+    }
+    b(0,floor+.033,0,.72,.112,.115,0x394159);
+    for (const z of [-.481,.481]) {
+      b(0,floor+.113,z,.65,.088,.022,0x87B9C4,3);
+      for (const x of [-.29,.29]) b(x,floor+.064,z,.14,.024,.033,0xD1FBF0);
+    }
+    break;
+  }
+  case 'railStop':
+    b(0,0,0,.95,.072,.95,0x343E57);
+    for (const x of [-.33,.33]) for (const z of [-.38,.38]) b(x,.075,z,.105,.85,.088,main);
+    b(0,.784,0,.96,.064,.98,accent);
+    b(0,.944,0,.98,.054,1,main,2);
+    b(.474,.962,0,.049,.035,.96,accent);
+    b(-.397,.833,0,.055,.107,.70,0x78A4B2,3);
+    for (let stair=0; stair<8; stair++) {
+      b(.19,.057,-.42+stair*.091,.45,.094*(stair+1),.098,stair%2 ? 0x687382 : main);
+    }
+    break;
+  case 'clinic':
+    b(0,0,0,.99,.083,.96,0x38475A);
+    b(0,.083,-.04,.94,.74,.86,main);
+    b(0,.82,-.035,1,.095,.89,blendColor(main,accent,.29));
+    b(-.23,.23,.398,.35,.40,.041,0x83B5BE,3);
+    b(.223,.085,.399,.27,.54,.046,0x41495F,3);
+    b(0,.642,.413,.92,.092,.125,accent,2);
+    b(-.29,.747,.452,.061,.14,.038,0xF6BDED);
+    b(-.29,.798,.452,.17,.042,.039,0xF6BDED);
+    b(.25,.915,-.21,.36,.077,.35,0x8A9AA8);
+    break;
+  case 'cornerStore':
+    b(0,0,0,.99,.06,.98,0x45425A);
+    b(0,.06,-.052,.96,.72,.86,main);
+    b(0,.77,-.061,1,.19,.87,blendColor(main,accent,.21));
+    b(0,.688,.421,.96,.122,.16,accent,2);
+    b(-.23,.193,.393,.39,.42,.047,0x8BAAB1,3);
+    b(.27,.06,.385,.26,.56,.052,0x4A4F61);
+    for (const y of [.25,.39]) {
+      b(-.24,y,.42,.31,.026,.037,0xD3B58D);
+      for (const x of [-.34,-.20,-.13]) b(x,y+.02,.425,.046,.061,.037,accent);
+    }
+    b(.15,.881,-.18,.35,.10,.37,main);
+    break;
+  case 'camel':
+    b(0,.26,-.075,.76,.35,.70,main);
+    for (const x of [-.27,.27]) {
+      for (const z of [-.33,.14]) {
+        b(x,0,z,.15,.32,.123,main);
+        b(x,0,z+.025,.16,.054,.149,0x765743);
+      }
+    }
+    c(0,.55,-.25,.35,.18,.18,accent,7);
+    c(0,.56,.006,.31,.16,.19,main,7);
+    b(0,.44,.26,.34,.43,.22,main);
+    b(0,.78,.37,.43,.16,.23,accent);
+    b(0,.65,-.12,.85,.056,.32,0xA64F3E);
+    for (const x of [-.37,.37]) b(x,.42,-.08,.22,.24,.32,0x865B43);
+    break;
+  case 'desertBazaar':
+    b(0,0,0,1,.15,1,0xC99F72);
+    b(0,.15,-.22,.92,.55,.52,main);
+    for (const x of [-.39,-.13,.13,.39]) {
+      b(x,.15,.38,.065,.58,.065,wood);
+      b(x,.31,.20,.21,.13,.35,wood);
+    }
+    for (const [i,x] of [-.41,-.25,-.09,.09,.25,.41].entries()) {
+      b(x,.72,.21,.161,.095,.55,i%2 ? accent : 0xD18463);
+    }
+    b(0,.67,-.22,.96,.30,.51,main);
+    b(0,.94,-.24,.97,.048,.53,0xEFD0A0);
+    break;
+  case 'adobeHouse':
+    b(0,0,0,1,.09,.98,accent);
+    b(.02,.09,-.037,.91,.60,.84,main);
+    b(.02,.69,-.035,.94,.10,.87,main);
+    for (const x of [-.36,-.13,.13,.37]) {
+      b(x,.79,.37,.11,.09,.065,accent);
+      b(x,.34,.388,.11,.14,.032,0x756353);
+    }
+    b(.07,.10,.393,.21,.25,.057,wood);
+    b(.29,.68,-.22,.29,.27,.28,main);
+    for (const x of [.22,.35]) b(x,.81,-.075,.046,.134,.030,0x817566);
+    b(.29,.94,-.22,.34,.052,.34,accent);
+    break;
+  case 'mesa':
+    c(0,0,0,.48,.42,.14,0x945949,7);
+    c(0,.14,0,.42,.39,.22,main,7);
+    c(0,.36,0,.39,.32,.08,accent,7);
+    c(0,.44,0,.32,.30,.28,main,7);
+    c(0,.72,0,.30,.21,.08,accent,7);
+    c(0,.80,0,.21,.11,.18,main,7);
+    break;
+  case 'saltRack':
+    for (const x of [-.42,.42]) for (const z of [-.38,.38]) b(x,0,z,.065,.62,.060,wood);
+    b(0,.53,0,.97,.13,.93,main);
+    for (const z of [-.33,-.11,.11,.33]) {
+      b(0,.66,z,.85,.11,.17,0xEFE3D5);
+      b(0,.77,z,.64,.18,.14,accent);
+    }
+    break;
+  case 'saltMound':
+    c(0,0,0,.49,.35,.22,main,9);
+    c(0,.22,0,.35,.17,.32,0xF0E2D9,9);
+    c(0,.54,0,.17,.05,.41,0xF7EDE1,7);
+    for (const x of [-.33,.31]) c(x,0,.08,.136,.028,.38,accent,6);
+    break;
+  case 'rockTemple':
+    b(0,0,0,1,.09,1,0x945A4C);
+    b(0,.09,-.044,.91,.10,.88,accent);
+    b(0,.19,-.137,.92,.56,.65,main);
+    b(-.323,.19,.164,.31,.71,.58,main);
+    b(.333,.19,.126,.30,.65,.60,main);
+    b(-.24,.87,-.069,.38,.105,.49,main);
+    b(.17,.75,-.16,.45,.10,.47,0xBA6852);
+    b(0,.19,.19,.303,.385,.020,0x553D3C);
+    for (const x of [-.175,.175]) {
+      b(x,.18,.366,.071,.49,.13,accent);
+      b(x,.63,.366,.105,.070,.16,0xE5AB78);
+    }
+    b(0,.65,.357,.48,.082,.178,accent);
+    for (const y of [.35,.54]) {
+      b(-.328,y,.457,.265,.036,.027,0xCF885F);
+      b(.338,y,.439,.259,.036,.026,0xCF885F);
+    }
+    for (let stair=0; stair<3; stair++) {
+      b(0,.061+stair*.042,.47-stair*.078,.385,.048,.066,0xE7B17B);
+    }
+    break;
+  case 'aqueduct':
+    for (const x of [-.43,-.15,.15,.43]) {
+      b(x,0,0,.105,.82,.80,main);
+      b(x,0,0,.137,.106,.89,accent);
+      b(x,.62,0,.163,.13,.86,main);
+    }
+    b(0,.78,0,.98,.106,.84,main);
+    b(0,.886,0,.98,.052,.87,0x78A99D);
+    for (const z of [-.36,.36]) b(0,.925,z,1,.075,.13,accent);
+    break;
+  case 'fossil': {
+    const bone = 0xE9D4AF;
+    b(0,0,0,1,.105,1,main);
+    b(0,.62,-.03,.13,.14,.86,bone);
+    for (const z of [-.34,-.20,-.06,.08,.22]) {
+      for (const x of [-.28,.28]) {
+        b(x,.19,z,.049,.39,.044,bone);
+        b(x*.72,.54,z,.21,.085,.05,bone);
+      }
+    }
+    b(0,.44,.369,.40,.26,.238,bone);
+    b(0,.31,.414,.37,.065,.167,0xC6AD91);
+    for (const x of [-.11,0,.11]) b(x,.36,.478,.048,.10,.035,0xF5DFBB);
+    b(0,.57,.18,.093,.17,.15,accent);
+    break;
+  }
+  case 'desertBridge':
+    for (const z of [-.415,.415]) b(0,0,z,.91,.67,.17,main);
+    for (const z of [-.28,-.15,0,.15,.28]) {
+      b(0,.32+(1-Math.abs(z)*3)*.24,z,.83,.28,.153,main);
+    }
+    b(0,.71,0,1,.105,1,accent);
+    for (const x of [-.435,.435]) {
+      b(x,.815,0,.13,.115,.997,main);
+      for (const z of [-.45,-.207,0,.207,.45]) b(x,.925,z,.131,.072,.034,accent);
+    }
+    for (const z of [-.29,-.15,0,.15,.29]) b(0,.815,z,.69,.016,.012,0xC49265);
+    break;
+  case 'fruitTree':
+    c(0,0,0,.13,.073,.69,0x896849,6);
+    c(0,.42,0,.34,.43,.31,main,9);
+    c(0,.73,0,.43,.17,.27,main,9);
+    for (const [x,z] of [[-.32,.18],[.18,.33],[.36,-.09],[-.16,-.36]]) c(x,.58,z,.073,.05,.105,accent,5);
+    break;
+  case 'farmStand':
+    for (const x of [-.41,.41]) for (const z of [-.37,.37]) b(x,0,z,.06,.78,.065,wood);
+    b(0,.31,0,.92,.14,.78,main);
+    for (const [i,x] of [-.4,-.2,0,.2,.4].entries()) b(x,.75,0,.20,.099,1,i%2 ? accent : 0xF5DAB7);
+    for (const x of [-.3,0,.3]) b(x,.454,.19,.193,.11,.27,x ? accent : 0x7E965D);
+    break;
+  case 'farmhouse':
+    b(0,0,0,1,.07,.98,0xBAA081);
+    b(-.07,.07,-.09,.83,.65,.74,0xE2C7A5);
+    g.gableRoof(-.07*width,.72*height,-.09*length,.92*width,.25*height,.79*length,main);
+    b(.255,.68,-.27,.15,.32,.15,0x997566);
+    b(0,.41,.374,.90,.077,.235,main);
+    for (const x of [-.36,.36]) {
+      b(x,.05,.42,.055,.38,.067,accent);
+      b(x*.68,.49,.286,.135,.12,.037,0x6A8B8E,3);
+    }
+    b(0,.07,.287,.185,.29,.038,wood);
+    break;
+  case 'chicken':
+    for (const x of [-.15,.15]) b(x,0,0,.055,.25,.093,0x9A6A42);
+    c(0,.21,-.07,.46,.41,.43,0xDAD3BA,7);
+    c(0,.55,.20,.26,.18,.32,0xEADCC7,7);
+    b(0,.67,.29,.23,.085,.23,0xD19C52);
+    b(0,.86,.17,.11,.13,.25,0xA95649);
+    b(0,.38,-.35,.38,.28,.23,main);
+    break;
+  case 'cow':
+    b(0,.32,-.08,.75,.45,.72,0xE3D5BC);
+    for (const x of [-.265,.265]) for (const z of [-.34,.15]) b(x,0,z,.17,.36,.12,0x66594E);
+    b(-.37,.44,-.13,.035,.25,.35,0x746354);
+    b(.371,.45,.03,.035,.27,.31,0x65564C);
+    b(.17,.764,-.19,.31,.016,.38,0x716050);
+    b(0,.57,.323,.47,.32,.242,0xDDCCB3);
+    b(0,.556,.447,.38,.16,.099,0xAE887B);
+    for (const x of [-.25,.25]) b(x,.84,.27,.16,.12,.12,accent);
+    break;
+  case 'dairyBarn':
+    b(0,0,0,1,.08,1,0xB1A28B);
+    b(0,.08,0,.92,.61,.88,main);
+    roof(.68,1,.31,1,0x907260);
+    b(0,.08,.448,.45,.45,.043,0x695B50);
+    for (const x of [-.34,.34]) b(x,.31,.447,.14,.17,.048,accent,3);
+    b(0,.68,-.05,.18,.205,.79,accent);
+    break;
+  case 'packingShed':
+    b(0,0,0,1,.11,.98,0xAC9881);
+    b(0,.11,-.11,.92,.64,.75,main);
+    roof(.72,1,.28,.94,accent);
+    for (const x of [-.29,.29]) {
+      b(x,.12,.264,.33,.38,.055,0x5B5D57);
+      b(x,.48,.37,.40,.077,.25,accent);
+    }
+    break;
+  case 'coldStore':
+    b(0,0,0,.98,.11,.98,0xA59685);
+    b(0,.11,-.017,.97,.67,.94,0xD5DACD);
+    b(0,.77,-.014,1,.084,.97,main);
+    for (const x of [-.26,.26]) {
+      b(x,.11,.46,.37,.43,.046,main);
+      b(x,.565,.46,.42,.089,.041,accent);
+      b(x,.853,-.17,.31,.128,.38,main);
+    }
+    break;
+  case 'millComplex':
+    b(0,0,0,1,.08,1,0xAA9481);
+    b(-.22,.08,.021,.55,.55,.87,main);
+    g.gableRoof(-.22*width,.63*height,.021*length,.55*width,.18*height,.89*length,0xB76858);
+    b(-.21,.08,.458,.27,.27,.039,0x6F6356);
+    b(.257,.08,-.235,.38,.79,.43,0xD2C6AA);
+    b(.257,.87,-.235,.45,.08,.49,0xAD6555);
+    b(.257,.95,-.232,.35,.05,.34,accent);
+    c(.20,.08,.27,.151,.146,.45,0xBEC0B0,10);
+    c(.20,.53,.27,.146,.071,.107,main,10);
+    c(.37,.08,.28,.112,.112,.37,0xD2C7AB,10);
+    c(.37,.45,.28,.11,.048,.08,main,10);
+    b(.246,.58,-.009,.35,.14,.026,0x749398,3);
+    break;
+  case 'hive':
+    for (const x of [-.34,.34]) b(x,0,0,.1,.22,.64,wood);
+    for (const y of [.22,.44,.66]) {
+      b(0,y,0,.91,.20,.90,accent);
+      b(0,y+.12,.447,.28,.048,.03,0xBE985E);
+    }
+    b(0,.86,0,1,.12,.98,main);
+    break;
+  case 'fishPen':
+    b(0,0,0,.91,.19,.88,0x73A6A3);
+    for (const side of [-1,1]) {
+      b(side*.44,.13,0,.102,.44,.98,wood);
+      b(0,.13,side*.44,.95,.44,.102,main);
+      for (const x of [-.43,0,.43]) b(x,.12,side*.43,.077,.85,.078,accent);
+    }
+    break;
+  case 'farmBridge':
+    for (const z of [-.36,.36]) b(0,0,z,.86,.43,.145,main);
+    b(0,.39,0,.99,.23,.99,main);
+    for (const z of [-.43,-.27,-.12,.03,.18,.34,.47]) b(0,.62,z,.93,.087,.104,accent);
+    for (const x of [-.43,.43]) {
+      b(x,.864,0,.086,.10,.95,main);
+      for (const z of [-.45,-.14,.14,.45]) b(x,.65,z,.105,.32,.047,main);
+    }
+    break;
+  case 'pony':
+    b(0,.33,-.08,.72,.37,.69,main);
+    for (const x of [-.26,.26]) for (const z of [-.32,.15]) {
+      b(x,0,z,.14,.38,.13,0x83624E);
+      b(x,0,z+.029,.15,.036,.15,0x685746);
+    }
+    b(0,.59,.261,.32,.34,.19,main);
+    b(0,.79,.35,.31,.18,.24,accent);
+    for (const x of [-.095,.095]) b(x,.945,.245,.061,.055,.082,main);
+    b(0,.59,-.442,.16,.17,.105,wood);
+    b(0,.69,-.102,.78,.055,.31,0xB8795E);
+    break;
+  case 'pastureArena':
+    b(0,0,0,1,.08,.98,0xB29664);
+    b(0,.08,.02,.60,.044,.72,0x85A969);
+    for (const x of [-.355,.355]) {
+      b(x,.12,0,.044,.13,.86,accent);
+      for (const z of [-.39,-.16,.16,.39]) b(x,.08,z,.063,.22,.062,wood);
+    }
+    b(0,.10,-.36,.80,.235,.25,main);
+    for (const z of [-.429,-.35,-.27]) b(0,.324,z,.77,.077,.067,accent);
+    for (const x of [-.38,.38]) {
+      b(x,.08,-.36,.091,.70,.088,wood);
+      b(x,.08,.39,.112,.40,.092,main);
+    }
+    b(0,.78,-.34,.92,.14,.285,main);
+    b(0,.40,.39,.84,.058,.078,accent);
+    b(.35,.86,-.345,.10,.14,.10,accent);
+    break;
+  case 'canopyTower':
+    for (const x of [-.27,.27]) for (const z of [-.27,.27]) {
+      b(x,0,z,.085,.76,.085,wood);
+      b(x,.37,z,.18,.075,.18,accent);
+    }
+    c(0,0,0,.15,.087,.68,0x765747,7);
+    b(0,.39,0,.78,.047,.78,main);
+    b(0,.66,0,1,.058,.97,wood);
+    b(0,.715,-.07,.61,.17,.65,accent);
+    g.gableRoof(0,.875*height,-.057*length,.68*width,.12*height,.72*length,0x625C48);
+    for (const x of [-.275,.0,.275]) b(x,.777,.266,.135,.059,.031,0x809E91,3);
+    for (const z of [-.44,.44]) b(0,.718,z,.93,.071,.052,main);
+    for (const [x,z] of [[-.37,-.27],[.34,.22]]) {
+      c(x,.40,z,.123,.223,.11,0x628062,7);
+      c(x,.505,z,.223,.077,.14,0x779675,7);
+    }
+    break;
+  case 'harborDrydock':
+    for (const x of [-.37,.37]) {
+      b(x,0,0,.26,.14,.98,wood);
+      b(x,.14,-.18,.22,.22,.59,main);
+      for (const z of [-.34,.04,.38]) b(x,.12,z,.113,.48,.095,accent);
+    }
+    b(0,.15,-.361,.68,.21,.223,main);
+    b(0,.569,.011,.91,.102,.15,accent);
+    b(-.31,.67,.01,.19,.22,.24,main);
+    b(.29,.33,.01,.042,.27,.065,0xBB9D77);
+    b(.29,.294,.01,.147,.075,.18,accent);
+    b(0,.08,.18,.43,.117,.62,0x845E4C);
+    b(0,.197,.18,.48,.058,.64,0xAE8E69);
+    b(0,.25,.116,.036,.70,.052,wood);
+    b(0,.67,.119,.31,.22,.047,0xE9D3AD);
+    break;
+  case 'poleGauge':
+    b(0,0,0,.86,.11,.89,main);
+    b(-.12,.1,0,.142,.81,.19,main);
+    b(.063,.76,0,.69,.15,.43,accent);
+    b(.302,.91,0,.10,.085,.25,main);
+    b(.17,.42,.073,.27,.205,.081,0x84A8AA,3);
+    break;
+  case 'auroraStation':
+    b(0,0,0,1,.12,1,0xA9BDD0);
+    b(0,.12,-.08,.71,.48,.71,main);
+    b(0,.17,.281,.61,.26,.32,0x83A3BE,3);
+    c(-.035,.60,-.09,.37,.38,.109,0xC4D7E9,12);
+    c(-.035,.709,-.09,.38,.27,.18,0x89AAC2,12);
+    c(-.035,.889,-.09,.27,.071,.091,accent,12);
+    for (const x of [-.28,.27]) {
+      b(x,.465,.28,.16,.074,.08,accent,3);
+      b(x,.145,.452,.055,.24,.049,0xD8DDD7);
+    }
+    b(.39,.12,-.29,.16,.63,.16,0x778FA8);
+    b(.39,.73,-.29,.21,.18,.20,accent);
+    break;
+  case 'thermalPlant':
+    b(0,0,0,.993,.09,.999,0x574B4C);
+    b(-.17,.09,-.024,.60,.34,.86,main);
+    g.gableRoof(-.17*width,.43*height,-.024*length,.64*width,.20*height,.90*length,0x897064);
+    b(-.17,.119,.409,.29,.227,.043,0x57484B);
+    for (const [z,size,h] of [[-.22,.19,.75],[.244,.152,.61]]) {
+      c(.283,.091,z,size,size*.76,h,0x766163,10);
+      c(.283,.095+h,z,size*.78,size*.88,.068,accent,10);
+      b(.26,.35,z,.44,.057,.11,accent);
+    }
+    c(-.367,.39,-.277,.09,.078,.53,0x64545B,7);
+    c(-.367,.92,-.277,.09,.09,.059,0xE89B75,7);
+    b(-.186,.365,.407,.42,.028,.067,accent);
+    break;
+  case 'orbitalDome':
+    b(0,0,0,1,.10,.99,0x7B919A);
+    for (const x of [-.375,.375]) {
+      b(x,.10,.07,.23,.34,.69,0xC6D8D2);
+      b(x,.42,.07,.24,.162,.71,main,3);
+      b(x,.555,.07,.24,.031,.73,accent);
+      b(x,.264,.42,.19,.095,.035,0x7CB3B5,3);
+    }
+    c(0,.10,-.064,.368,.38,.19,main,14);
+    c(0,.29,-.064,.38,.372,.32,0x7DB6AD,14);
+    c(0,.61,-.064,.372,.273,.23,main,14);
+    c(0,.84,-.064,.273,.071,.15,accent,14);
+    b(0,.10,.339,.31,.29,.278,0xAFD4C4,3);
+    b(0,.375,.354,.33,.030,.287,accent);
+    break;
+  case 'mosaicWall':
+    b(0,0,0,.99,.13,.96,0xA6917C);
+    b(0,.13,0,.91,.72,.80,main);
+    b(0,.84,0,.96,.10,.91,accent);
+    for (const [i,x] of [-.36,-.24,-.12,0,.12,.24,.36].entries()) {
+      for (const y of [.32,.46,.60]) {
+        b(x,y,.41,.107,.086,.037,i%2 ? accent : 0x82A19A);
+      }
+    }
+    break;
+  case 'amphitheater': {
+    b(0,0,0,.99,.10,.98,0xA38E78);
+    b(0,.10,.23,.89,.163,.49,main);
+    b(0,.263,.32,.83,.105,.25,accent);
+    for (const x of [-.34,0,.34]) {
+      b(x,.26,.424,.085,.61,.081,main);
+      b(x,.83,.424,.113,.102,.102,accent);
+    }
+    b(0,.918,.42,.83,.071,.103,main);
+    // Stepped seating follows an open semicircle around the stage.
+    for (const [tier,r] of [.22,.31,.40,.47].entries()) {
+      const y = (.12 + .103*tier) * height;
+      for (let i=0; i<12; i++) {
+        const a = Math.PI*i/12, d = Math.PI*(i+1)/12;
+        const x = Math.cos(a), z = -Math.sin(a), nx = Math.cos(d), nz = -Math.sin(d);
+        const inner = r-.093;
+        g.face([inner*x*width,y,z*inner*length, r*x*width,y,z*r*length,
+          r*nx*width,y,r*nz*length, inner*nx*width,y,inner*nz*length],tier%2 ? main : accent);
+        g.face([inner*nx*width,y,inner*nz*length,inner*x*width,y,inner*z*length,
+          inner*x*width,y-.10*height,inner*z*length,inner*nx*width,y-.10*height,inner*nz*length],main);
+      }
+    }
+    b(0,.1,.021,.28,.071,.33,0xBEA485);
+    break;
+  }
   }
   return g.data;
 }
