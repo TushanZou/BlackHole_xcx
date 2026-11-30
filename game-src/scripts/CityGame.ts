@@ -4,6 +4,7 @@ import { DEBUG } from 'cc/env';
 import { createSpawns } from './City';
 import { CityView } from './CityView';
 import { MAP_CHOICES, THEMES, mapScoreKey, themeSpawns } from './ThemeMaps';
+import { mapInteractions } from './MapInteractions';
 import { CITY_DESIGN_SIZE, DirectionControl, MOVE_VECTORS, movementStep } from './DirectionControl';
 import type { MoveDirection } from './DirectionControl';
 import { Overlay } from './Overlay';
@@ -120,7 +121,8 @@ export class CityGame extends Component {
 
   private createMapView(effect: EffectAsset, id: string) {
     const theme = THEMES.find(map => map.id === id);
-    const world = new World(theme ? themeSpawns(theme) : createSpawns(), theme?.milestones);
+    const spawns = theme ? themeSpawns(theme) : createSpawns();
+    const world = new World(spawns,theme?.milestones,mapInteractions(id,spawns));
     const city = new CityView(this.node, effect, world, theme);
     this.world.onCapture = undefined;
     this.world = world;
@@ -197,7 +199,7 @@ export class CityGame extends Component {
   private startStressTest = () => {
     if (this.probe || this.stress || this.world.phase !== 'ready') return;
     this.clearInput();
-    this.stress = new CityStressTest(this.world, now());
+    this.stress = new CityStressTest(this.world, now(), this.mapId);
     this.city?.reset(this.world);
     this.overlay?.setProbeStatus('压力测试中 · 请稍候');
   };
@@ -213,12 +215,17 @@ export class CityGame extends Component {
     if (!showReport) return;
     console.info('黑洞压力测试 ' + JSON.stringify(result));
     this.world.pause();
+    const load = result.mapId === 'cyberpunk' ? '轨段 / 列车 / 总部塔' :
+      result.mapId === 'farm' ? '牲畜 / 农机 / 粮库' : '';
+    const coverage = result.coverage.map(found => found ? '✓' : '—').join(' / ');
+    const verdict = result.loadCovered ? (result.frameTargetMet ? '帧率达标' : '帧率待优化') : '压力负载未覆盖';
     overlay?.showProbeReport([
-      `15 秒 · ${result.frames ?? 0} 帧 · 平均 ${result.averageFps ?? '—'} FPS`,
-      `帧间隔 P95  ${result.p95 ?? '—'} ms`,
-      `超过 25 ms  ${result.slowPercent ?? '—'}%`,
-      `吞噬 ${result.swallowed} 件 · 峰值同时下落 ${result.peakFalls ?? 0} 件`,
-      `车辆与建筑同时下落  ${result.mixedFrames} 帧`,
+      `平均 ${result.averageFps ?? '—'} FPS · ${verdict}`,
+      `P95 ${result.p95 ?? '—'} ms · 超过 25 ms ${result.slowPercent ?? '—'}%`,
+      load ? `${load}  ${coverage}` : `15 秒采样 · ${result.frames ?? 0} 帧`,
+      `吞噬 ${result.swallowed} 件 · 同时下落峰值 ${result.peakFalls ?? 0} 件`,
+      result.mapId === 'farm' ? `牲畜、车辆和建筑同时下落 ${result.tripleFrames} 帧` :
+        `车辆与建筑同时下落 ${result.mixedFrames} 帧`,
       `转向 ${result.turns} 次 · 同屏峰值 ${result.peakVisible ?? 0} 件`,
     ], '压力测试结果');
   }

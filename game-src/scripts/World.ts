@@ -8,6 +8,7 @@ const RADIUS_SQUARED_PER_MASS = .085;
 const MAX_RADIUS = MAX_DIAMETER / 2;
 const MASS_AT_MAX_SIZE = Math.ceil((MAX_RADIUS ** 2 - START_RADIUS ** 2) / RADIUS_SQUARED_PER_MASS);
 const CELL = 4;
+const HINT_SECONDS = 1.1;
 const CELLS = Math.ceil((LIMIT + CELL) / CELL) * 2;
 
 export const types = {
@@ -53,12 +54,14 @@ export const types = {
   block: { label: '写字楼', diameter: 10, mass: 85, width: 6.4, length: 6.1, height: 6.85, duration: .58 },
   tower: { label: '地标大楼', diameter: 12.5, mass: 150, width: 7.9, length: 7.3, height: 10.4, duration: .60 },
   townHall: { label: '镇政府', diameter: 15.5, mass: 220, width: 8.96, length: 6.90, height: 6.88, duration: .60 },
+  clockExchange: { label: '琥珀钟楼', diameter: 19.2, mass: 360, width: 11.8, length: 9.5, height: 18.2, duration: 1.02 },
 };
 
 export type Kind = keyof typeof types;
 export type Phase = 'ready' | 'running' | 'paused' | 'settling' | 'results';
+export type JourneyLeg = { x: number; z: number; dx: number; dz: number; length: number; yaw: number };
 export type Route = { x: number; z: number; length: number; yaw: number; speed: number; offset: number;
-  guideway?: readonly Spawn[] };
+  guideway?: readonly Spawn[]; journey?: { startsAt: number; legs: readonly JourneyLeg[]; announcement?: string; park?: boolean } };
 export type TargetForm = { label: string; diameter: number; mass: number; width: number;
   length: number; height: number; duration: number };
 export type SceneryShape = 'seed' | 'flower' | 'rock' | 'crate' | 'mushroom' | 'grass' | 'log' | 'crystal' |
@@ -78,13 +81,41 @@ export type SceneryShape = 'seed' | 'flower' | 'rock' | 'crate' | 'mushroom' | '
   'fruitTree' | 'farmStand' | 'farmhouse' | 'chicken' | 'cow' | 'dairyBarn' | 'packingShed' |
   'coldStore' | 'millComplex' | 'hive' | 'fishPen' | 'farmBridge' |
   'pony' | 'pastureArena' | 'canopyTower' | 'harborDrydock' | 'poleGauge' |
-  'auroraStation' | 'thermalPlant' | 'orbitalDome' | 'mosaicWall' | 'amphitheater';
+  'auroraStation' | 'thermalPlant' | 'orbitalDome' | 'mosaicWall' | 'amphitheater' |
+  'windGate' | 'canopyLibrary' | 'sunObelisk' | 'neonRing' | 'compassBeacon' |
+  'glacierSpire' | 'calderaForge' | 'harvestMill' | 'deepSpaceDish' | 'tripleArch' |
+  'grainTruck' | 'loadingRamp' | 'feedStack' | 'deliveryRover' | 'salvageTug' | 'curlingStone' | 'snowSled' |
+  'mechanismPad' | 'mechanismKey' | 'mechanismSlab' | 'mechanismPool';
 export type Scenery = TargetForm & { id: string; shape: SceneryShape;
   main: number; accent: number; vehicle?: boolean };
-export type Spawn = { x: number; z: number; yaw: number; color: number; route?: Route } &
+export type Spawn = { x: number; z: number; yaw: number; color: number; route?: Route; decorative?: boolean } &
   ({ kind: Kind } | { kind: 'scenery'; scenery: Scenery });
 
-export const milestones: Kind[] = ['car', 'bus', 'shop', 'apartment', 'block', 'tower', 'townHall'];
+export type InteractionPoint = readonly [x: number, z: number];
+export type InteractionMotion = {
+  to: InteractionPoint; seconds: number; fromY?: number; toY?: number; pitch?: number; turn?: number;
+  arc?: number; faceTravel?: boolean; vanish?: boolean;
+};
+export type InteractionStage = {
+  spawn: Spawn; hidden?: boolean; choice?: number; delay?: number; motion?: InteractionMotion; route?: Route;
+};
+export type MapInteraction = {
+  name: string; x: number; z: number; accent: number; hint: string; notice: string;
+  mode: 'any' | 'all' | 'hold'; controls: readonly Spawn[]; stages: readonly InteractionStage[]; deadline?: number;
+};
+
+type FallStyle = 'standard' | 'tower' | 'train' | 'theatre' | 'heavy';
+const LANDMARK_FALLS: Partial<Record<SceneryShape, FallStyle>> = {
+  headquarters: 'tower', canopyTower: 'tower', rockTemple: 'tower',
+  railTrain: 'train',
+  amphitheater: 'theatre', pastureArena: 'theatre', harborDrydock: 'theatre',
+  millComplex: 'heavy', auroraStation: 'heavy', thermalPlant: 'heavy', orbitalDome: 'heavy',
+  windGate: 'theatre', canopyLibrary: 'heavy', sunObelisk: 'tower', neonRing: 'tower',
+  compassBeacon: 'tower', glacierSpire: 'tower', calderaForge: 'heavy', harvestMill: 'tower',
+  deepSpaceDish: 'theatre', tripleArch: 'theatre',
+};
+
+export const milestones: Kind[] = ['car', 'bus', 'shop', 'apartment', 'block', 'tower', 'townHall', 'clockExchange'];
 export const radiusFor = (mass: number) => Math.min(MAX_RADIUS, Math.sqrt(START_RADIUS ** 2 + RADIUS_SQUARED_PER_MASS * mass));
 export const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
 
@@ -92,6 +123,8 @@ export class Target {
   readonly spawn: Spawn;
   readonly form: TargetForm;
   readonly vehicle: boolean;
+  readonly fallStyle: FallStyle;
+  readonly pivotY: number;
   x = 0;
   y = 0;
   z = 0;
@@ -99,6 +132,7 @@ export class Target {
   pitch = 0;
   roll = 0;
   state: 'standing' | 'falling' | 'gone' = 'standing';
+  present = true;
   cell = -1;
   stamp = 0;
   fallAge = 0;
@@ -112,12 +146,21 @@ export class Target {
   tipRoll = 0;
   private routeDistance = 0;
   private routeDirection = 1;
+  initiallyHidden = false;
+  scripted = false;
+  routeOverride?: Route;
+  interactionBounds?: readonly InteractionPoint[];
+
+  get route() { return this.routeOverride ?? this.spawn.route; }
 
   constructor(spawn: Spawn) {
     this.spawn = spawn;
     this.form = spawn.kind === 'scenery' ? spawn.scenery : types[spawn.kind];
     this.vehicle = spawn.kind === 'scenery' ? !!spawn.scenery.vehicle
       : spawn.kind === 'car' || spawn.kind === 'bus' || spawn.kind === 'van';
+    this.fallStyle = spawn.kind === 'scenery' ? LANDMARK_FALLS[spawn.scenery.shape] ?? 'standard' :
+      spawn.kind === 'tower' || spawn.kind === 'clockExchange' ? 'tower' : 'standard';
+    this.pivotY = this.fallStyle === 'train' ? this.form.height * .85 : 0;
     this.reset();
   }
 
@@ -129,11 +172,32 @@ export class Target {
     this.cell = -1;
     this.stamp = 0;
     this.state = 'standing';
+    this.scripted = this.initiallyHidden;
+    this.routeOverride = undefined;
+    this.present = !this.initiallyHidden && !this.spawn.route?.journey;
   }
 
   moveOnRoute(time: number) {
-    const route = this.spawn.route;
+    const route = this.route;
     if (!route) return;
+    if (route.journey) {
+      let distance = (time-route.journey.startsAt)*route.speed;
+      this.present = distance >= 0 && (distance < route.length || !!route.journey.park);
+      if (!this.present) return;
+      const { legs } = route.journey;
+      distance = Math.min(distance,route.length);
+      for (const leg of legs) {
+        if (distance < leg.length || leg === legs[legs.length-1]) {
+          distance = Math.min(distance,leg.length);
+          this.x = leg.x + leg.dx*distance;
+          this.z = leg.z + leg.dz*distance;
+          this.yaw = leg.yaw;
+          return;
+        }
+        distance -= leg.length;
+      }
+      return;
+    }
     const travel = (time * route.speed + route.offset) % (2 * route.length);
     const forward = travel <= route.length;
     this.routeDistance = forward ? travel : 2 * route.length - travel;
@@ -188,19 +252,58 @@ export class Target {
     this.fallX = holeX + dx * entryScale;
     this.fallZ = holeZ + dz * entryScale;
     this.tipToward(holeX, holeZ);
+    if (this.fallStyle !== 'standard') {
+      const right = -dx * Math.cos(this.yaw) + dz * Math.sin(this.yaw);
+      const forward = -dz * Math.cos(this.yaw) - dx * Math.sin(this.yaw);
+      const [side, ahead] = distance > .04 ? [right / distance, forward / distance] : [0, 1];
+      if (this.fallStyle === 'train') {
+        this.tipPitch = (ahead < -.15 ? -1 : 1) * .92;
+        this.tipRoll = -.48 * side;
+      } else if (this.fallStyle === 'tower') {
+        this.tipPitch = .31 * ahead;
+        this.tipRoll = -.31 * side;
+      } else if (this.fallStyle === 'heavy') {
+        this.tipPitch = .14 * ahead;
+        this.tipRoll = -.14 * side;
+      } else if (Math.abs(side) > Math.abs(ahead)) {
+        this.tipPitch = 0;
+        this.tipRoll = -.43 * Math.sign(side);
+      } else {
+        this.tipPitch = .43 * Math.sign(ahead);
+        this.tipRoll = 0;
+      }
+    }
   }
 
   updateFall(dt: number) {
     this.fallAge += dt;
     const t = Math.min(1, this.fallAge / this.form.duration);
     if (t >= 1) return true;
-    const pull = 1 - (1 - Math.min(1, t * 2.2)) ** 2;
-    const tip = Math.sin(Math.min(1, t * 1.45) * Math.PI / 2);
+    let pull = 1 - (1 - Math.min(1, t * 2.2)) ** 2;
+    let pitch = Math.sin(Math.min(1, t * 1.45) * Math.PI / 2), roll = pitch;
+    let sink = t ** 2.15;
+    if (this.fallStyle === 'tower') {
+      pitch = roll = t * (2 - t);
+      sink = (Math.max(0, t - .23) / .77) ** 1.8;
+      pull = Math.min(1, t * 1.9) ** 1.35;
+    } else if (this.fallStyle === 'train') {
+      pitch = Math.sin(Math.min(1, t * 2.65) * Math.PI / 2);
+      roll = Math.min(1, Math.max(0, (t - .22) * 1.75));
+      sink = t ** 1.64;
+    } else if (this.fallStyle === 'theatre') {
+      pitch = roll = Math.sin(Math.min(1, t * 1.6) * Math.PI / 2);
+      sink = t ** 2.85;
+      pull = Math.min(1, t * 1.55);
+    } else if (this.fallStyle === 'heavy') {
+      pitch = roll = t;
+      sink = t * t * (3 - 2 * t);
+      pull = Math.min(1, t * 1.33);
+    }
     this.x = this.startX + (this.fallX - this.startX) * pull;
     this.z = this.startZ + (this.fallZ - this.startZ) * pull;
-    this.pitch = this.startPitch + (this.tipPitch - this.startPitch) * tip;
-    this.roll = this.startRoll + (this.tipRoll - this.startRoll) * tip;
-    this.y = -(Math.max(this.form.height, this.form.length) + .9) * t ** 2.15;
+    this.pitch = this.startPitch + (this.tipPitch - this.startPitch) * pitch;
+    this.roll = this.startRoll + (this.tipRoll - this.startRoll) * roll;
+    this.y = sink ? -(Math.max(this.form.height, this.form.length) + .9 + this.pivotY * .12) * sink : 0;
     return false;
   }
 }
@@ -241,14 +344,59 @@ export class World {
   lastUnlocked: TargetForm | null = null;
   onCapture?: (target: Target) => void;
   private readonly unlocks: readonly TargetForm[];
+  private readonly hintSizes: number[];
+  private readonly hintUntil = new Map<number, number>();
+  private readonly hintDistances: number[] = [];
+  private nextHint = 0;
+  private latestHintUntil = 0;
+  private journeyMessage = '';
+  private journeyMessageUntil = 0;
+  private readonly interactions: { spec: MapInteraction; controls: Target[];
+    stages: { spec: InteractionStage; target: Target }[]; fired: boolean; held: number; captured: number }[];
+  private readonly controls = new Map<Target, { index: number; choice: number }>();
+  private readonly stages: { spec: InteractionStage; target: Target; at: number;
+    origin?: readonly [x: number, y: number, z: number, pitch: number, yaw: number] }[] = [];
+  private interactionMessage = '';
+  private interactionMessageUntil = 0;
 
-  constructor(spawns: Spawn[], unlocks: readonly TargetForm[] = milestones.map(kind => types[kind])) {
+  constructor(spawns: Spawn[], unlocks: readonly TargetForm[] = milestones.map(kind => types[kind]),
+    interactions: readonly MapInteraction[] = []) {
     this.unlocks = unlocks;
-    this.targets = spawns.map(spawn => new Target(spawn));
+    const targets = spawns.map(spawn => new Target(spawn));
+    const bySpawn = new Map(targets.map(target => [target.spawn,target] as const));
+    const bind = (spawn: Spawn) => {
+      let target = bySpawn.get(spawn);
+      if (!target) {
+        target = new Target(spawn);
+        bySpawn.set(spawn,target);
+        targets.push(target);
+      }
+      return target;
+    };
+    this.interactions = interactions.map((spec,index) => ({ spec, fired: false, held: 0, captured: 0,
+      controls: spec.controls.map((spawn,choice) => {
+        const target = bind(spawn);
+        if (spec.mode !== 'hold') this.controls.set(target,{index,choice});
+        return target;
+      }),
+      stages: spec.stages.map(stage => {
+        const target = bind(stage.spawn);
+        target.initiallyHidden ||= !!stage.hidden;
+        const endpoints = [...(target.interactionBounds ?? [])];
+        if (stage.motion) endpoints.push(stage.motion.to);
+        for (const leg of stage.route?.journey?.legs ?? []) {
+          endpoints.push([leg.x,leg.z],[leg.x+leg.dx*leg.length,leg.z+leg.dz*leg.length]);
+        }
+        if (endpoints.length) target.interactionBounds = endpoints;
+        return {spec: stage,target};
+      }),
+    }));
+    this.targets = targets;
+    this.hintSizes = [...new Set(this.targets.filter(target => !target.spawn.decorative)
+      .map(target => target.form.diameter))].sort((a,b) => a-b);
     this.moving = this.targets.filter(target => target.spawn.route);
     const guided = this.moving.filter(target => target.spawn.route?.guideway?.length);
     if (guided.length) {
-      const bySpawn = new Map(this.targets.map(target => [target.spawn, target]));
       for (const train of guided) {
         const sections = train.spawn.route!.guideway!.map(spawn => bySpawn.get(spawn)!);
         this.guideways.set(train, sections);
@@ -263,6 +411,51 @@ export class World {
   get fallingTargets(): readonly Target[] { return this.falling; }
   get remaining() { return ROUND_SECONDS - this.time; }
   get nextMilestone() { return this.unlocks.find(form => form.diameter > this.diameter); }
+  get journeyNotice() { return this.time < this.journeyMessageUntil ? this.journeyMessage : ''; }
+  get interactionNotice() { return this.visualTime < this.interactionMessageUntil ? this.interactionMessage : ''; }
+  get interactionHint() {
+    if (this.phase !== 'running') return '';
+    let closest = 6.2 ** 2;
+    let hint = '';
+    for (const { spec, controls, fired, held, captured } of this.interactions) {
+      if (fired || this.time >= (spec.deadline ?? Infinity)) continue;
+      for (const target of controls) {
+        if (target.state !== 'standing') continue;
+        const distance = (this.x-target.x)**2 + (this.z-target.z)**2;
+        if (distance >= closest) continue;
+        closest = distance;
+        hint = spec.mode === 'hold' && held >= .15 ? `${spec.hint} · ${Math.floor(held/.15)*25}%` :
+          spec.mode === 'all' ? `${spec.hint}（${captured}/${controls.length}）` : spec.hint;
+      }
+    }
+    return hint;
+  }
+  get hintOpacity() { return clamp((this.latestHintUntil - this.visualTime) / .26, 0, 1); }
+
+  collectNewlyEdible(out: Target[], limit: number) {
+    const distances = this.hintDistances;
+    distances.length = out.length = 0;
+    if (this.phase !== 'running' || !limit || this.hintOpacity === 0) return;
+    const reach = this.radius + 5.6, maxDistance = reach * reach;
+    const minX = cellIndex(this.x-reach), maxX = cellIndex(this.x+reach), maxZ = cellIndex(this.z+reach);
+    for (let z = cellIndex(this.z-reach); z <= maxZ; z++) {
+      for (let x = minX; x <= maxX; x++) {
+        for (const target of this.grid[x + z * CELLS]) {
+          if ((this.hintUntil.get(target.form.diameter) ?? 0) <= this.visualTime || this.occupiedTrack(target)) continue;
+          const distance = (target.x-this.x)**2 + (target.z-this.z)**2;
+          if (distance > maxDistance || (out.length === limit && distance >= distances[limit-1])) continue;
+          let i = out.length < limit ? out.length : limit-1;
+          while (i > 0 && distance < distances[i-1]) {
+            out[i] = out[i-1];
+            distances[i] = distances[i-1];
+            i--;
+          }
+          out[i] = target;
+          distances[i] = distance;
+        }
+      }
+    }
+  }
 
   reset(startingSize: 'initial' | 'maximum' = 'initial') {
     this.x = START_X;
@@ -274,12 +467,25 @@ export class World {
     this.lastSwallow = -10;
     this.pulse = this.impact = 0;
     this.lastTarget = this.lastUnlocked = null;
+    this.hintUntil.clear();
+    this.latestHintUntil = 0;
+    this.journeyMessage = '';
+    this.journeyMessageUntil = 0;
+    this.interactionMessage = '';
+    this.interactionMessageUntil = 0;
+    this.stages.length = 0;
+    for (const interaction of this.interactions) {
+      interaction.fired = false;
+      interaction.held = interaction.captured = 0;
+    }
+    this.nextHint = 0;
+    while (this.hintSizes[this.nextHint] <= this.diameter) this.nextHint++;
     this.falling.length = this.leaning.length = this.candidates.length = 0;
     this.phase = this.pausedPhase = 'ready';
     for (const bucket of this.grid) bucket.length = 0;
     for (const target of this.targets) {
       target.reset();
-      target.moveOnRoute(0);
+      if (!target.scripted) target.moveOnRoute(0);
       this.index(target);
     }
   }
@@ -315,16 +521,25 @@ export class World {
         this.phase = 'settling';
       } else {
         for (const target of this.moving) {
-          if (target.state !== 'standing') continue;
+          if (target.state !== 'standing' || target.scripted) continue;
           const guideway = this.guideways.get(target);
           if (guideway) target.moveOnGuideway(target.spawn.route!, guideway, dt);
-          else target.moveOnRoute(this.visualTime);
+          else {
+            const journey = target.route?.journey;
+            const wasPresent = target.present;
+            target.moveOnRoute(journey ? this.time : this.visualTime);
+            if (journey?.announcement && !wasPresent && target.present) {
+              this.journeyMessage = journey.announcement;
+              this.journeyMessageUntil = this.time+2.6;
+            }
+          }
           this.index(target);
         }
         const lastX = this.x;
         const lastZ = this.z;
         this.x = clamp(this.x + dx, -LIMIT, LIMIT);
         this.z = clamp(this.z + dz, -LIMIT, LIMIT);
+        if (this.interactions.length) this.stepInteractions(dt);
         this.captureAlong(lastX, lastZ, dt);
       }
     }
@@ -342,12 +557,28 @@ export class World {
       this.score += Math.round(target.form.mass * 10 * multiplier);
       this.lastSwallow = this.time;
       this.lastTarget = target;
+      const control = this.controls.get(target);
+      if (control && this.phase === 'running') {
+        const interaction = this.interactions[control.index];
+        if (!interaction.fired && this.time < (interaction.spec.deadline ?? Infinity)) {
+          interaction.captured++;
+          if (interaction.spec.mode === 'all' && interaction.captured < interaction.controls.length) {
+            this.showInteraction(`${interaction.spec.name} ${interaction.captured}/${interaction.controls.length}`);
+            this.queueInteraction(control.index,-1);
+          } else this.fireInteraction(control.index,control.choice);
+        }
+      }
       this.onCapture?.(target);
     }
     const goal = radiusFor(this.mass);
     const oldDiameter = this.diameter;
     this.radius += (goal - this.radius) * (1 - Math.exp(-12 * dt));
     if (goal - this.radius < .002) this.radius = goal;
+    while (this.hintSizes[this.nextHint] <= this.diameter) {
+      const expiry = this.visualTime + HINT_SECONDS;
+      this.hintUntil.set(this.hintSizes[this.nextHint++], expiry);
+      this.latestHintUntil = expiry;
+    }
     for (const form of this.unlocks) {
       if (oldDiameter < form.diameter && this.diameter >= form.diameter) {
         this.lastUnlocked = form;
@@ -357,7 +588,77 @@ export class World {
     if (this.phase === 'settling' && !this.falling.length) this.phase = 'results';
   }
 
+  private showInteraction(message: string) {
+    this.interactionMessage = message;
+    this.interactionMessageUntil = this.visualTime+2.6;
+  }
+
+  private queueInteraction(index: number, choice: number) {
+    for (const {spec,target} of this.interactions[index].stages) {
+      if (choice === -1 ? spec.choice !== -1 : spec.choice === -1 ||
+          (spec.choice !== undefined && spec.choice !== choice)) continue;
+      this.stages.push({ spec,target,at: this.visualTime+(spec.delay ?? 0) });
+    }
+  }
+
+  private fireInteraction(index: number, choice: number) {
+    const interaction = this.interactions[index];
+    interaction.fired = true;
+    if (interaction.spec.mode === 'hold') interaction.controls[0].present = false;
+    this.showInteraction(interaction.spec.notice);
+    this.queueInteraction(index,choice);
+  }
+
+  private stepInteractions(dt: number) {
+    for (const [index, state] of this.interactions.entries()) {
+      if (state.fired || state.spec.mode !== 'hold') continue;
+      const {x,z} = state.controls[0];
+      state.held = (x-this.x)**2+(z-this.z)**2 <= 1.15 ** 2 ? state.held+dt : 0;
+      if (state.held >= .6-1e-8) this.fireInteraction(index,0);
+    }
+    for (let i = this.stages.length-1; i >= 0; i--) {
+      const action = this.stages[i];
+      const age = this.visualTime-action.at;
+      if (age < 0) continue;
+      if (!this.applyInteractionStage(action,age)) continue;
+      this.stages[i] = this.stages[this.stages.length-1];
+      this.stages.pop();
+    }
+  }
+
+  private applyInteractionStage(action: typeof this.stages[number], age: number) {
+    const {spec,target} = action;
+    if (target.state !== 'standing') return true;
+    if (spec.route) {
+      target.routeOverride = spec.route;
+      return true;
+    }
+    const motion = spec.motion;
+    target.present = true;
+    if (!motion) {
+      this.index(target);
+      return true;
+    }
+    target.scripted = true;
+    const [x,y,z,pitch,yaw] = action.origin ??= [target.x,motion.fromY ?? target.y,target.z,target.pitch,target.yaw];
+    const progress = Math.min(1,age/motion.seconds);
+    const blend = progress*progress*(3-2*progress);
+    const targetX = motion.to[0], targetZ = motion.to[1];
+    target.x = x+(targetX-x)*blend;
+    target.z = z+(targetZ-z)*blend;
+    target.y = y+((motion.toY ?? 0)-y)*blend+Math.sin(progress*Math.PI)*(motion.arc ?? 0);
+    target.pitch = pitch+((motion.pitch ?? pitch)-pitch)*blend;
+    target.yaw = motion.faceTravel ? Math.atan2(targetX-x,targetZ-z) : yaw+(motion.turn ?? 0)*blend;
+    if (progress === 1 && motion.vanish) target.present = false;
+    this.index(target);
+    return progress === 1;
+  }
+
   private index(target: Target) {
+    if (!target.present || target.spawn.decorative) {
+      this.remove(target);
+      return;
+    }
     const cell = cellIndex(target.x) + cellIndex(target.z) * CELLS;
     if (cell === target.cell) return;
     this.remove(target);
@@ -372,6 +673,12 @@ export class World {
     bucket[index] = bucket[bucket.length - 1];
     bucket.pop();
     target.cell = -1;
+  }
+
+  private occupiedTrack(target: Target) {
+    const train = this.trains.get(target);
+    return train?.state === 'standing' &&
+      Math.hypot(train.x-target.x, train.z-target.z) <= (train.form.length+target.form.length)*.5+.16;
   }
 
   private captureAlong(ax: number, az: number, dt: number) {
@@ -401,9 +708,7 @@ export class World {
       const distance = Math.hypot(holeX - target.x, holeZ - target.z);
       if (distance > this.radius + Math.max(form.width, form.length) * .35) continue;
       // A train can leave an occupied section. It turns back at sections that have already fallen.
-      const train = this.trains.get(target);
-      if (train?.state === 'standing' &&
-          Math.hypot(train.x-target.x, train.z-target.z) <= (train.form.length+form.length)*.5+.16) continue;
+      if (this.occupiedTrack(target)) continue;
       target.stamp = stamp;
       const forwardX = Math.sin(target.yaw) * form.length * .33;
       const forwardZ = Math.cos(target.yaw) * form.length * .33;

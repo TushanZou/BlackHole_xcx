@@ -274,7 +274,7 @@ export class Overlay {
     this.gauge.roundRect(0, -16, this.barWidth, 5, 2.5);
     this.gauge.fill();
     this.gauge.node.setPosition(-this.barWidth/2, 0, 0);
-    this.notice.place(0, -height/2+126, 216, 34, ink, 14);
+    this.notice.place(0, -height/2+126, Math.min(292,width-44), 34, ink, 14);
     this.probeBadge.place(-63, -height/2+170, 168, 38, ink, 14);
     this.stressBadge.place(88, -height/2+170, 116, 38, ink, 14);
     this.mapBadge.place(0, -height/2+217, Math.min(widthCard, 276), 44, ink, 15);
@@ -332,10 +332,15 @@ export class Overlay {
       this.mapBadge.label('choose', '换地图 ›', 82, 0, 14, mint, true);
     }
     if (!overlay) this.viewState = '';
-    this.notice.node.active = !overlay && !picking && (world.count === 0 || world.pulse > .39 || world.combo >= 3);
+    const journey = world.journeyNotice;
+    const interaction = world.interactionNotice || world.interactionHint;
+    this.notice.node.active = !overlay && !picking && (!!interaction || !!journey ||
+      world.count === 0 || world.pulse > .39 || world.combo >= 3);
     if (this.notice.node.active) {
       let notice = world.count === 0 ? '按住并朝想去的方向拖动' : `${world.combo} 连吞`;
       if (world.pulse > .39 && world.lastUnlocked) notice = `现在能吞 ${world.lastUnlocked.label}`;
+      if (journey) notice = journey;
+      if (interaction) notice = interaction;
       this.notice.label('tip',notice,0,0,13,mint,true);
     }
     const phase = world.phase === 'paused' ? 'paused' : 'results';

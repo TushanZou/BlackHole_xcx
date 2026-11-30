@@ -15,42 +15,60 @@ const views = [
 
 const resolution = registerHooks({
   resolve(specifier, context, next) {
-    if ((context.parentURL?.endsWith('/ThemeGeometry.ts') && (specifier === './City' || specifier === './ThemeMaps')) ||
+    if (specifier === './MapFeatures' || specifier === './MapInteractions' ||
+        (context.parentURL?.endsWith('/ThemeGeometry.ts') && (specifier === './City' || specifier === './ThemeMaps')) ||
         (context.parentURL?.endsWith('/ThemeMaps.ts') && specifier === './ThemeDistricts')) {
       return next(specifier + '.ts', context);
     }
     return next(specifier, context);
   },
 });
-const { createSpawns, groundGeometry, modelGeometry, modelTint } = require('../game-src/scripts/City.ts');
+const { createSpawns, groundGeometry, modelGeometry, modelTint, TOWN_LANDMARK } = require('../game-src/scripts/City.ts');
+const { MAP_FEATURES } = require('../game-src/scripts/MapFeatures.ts');
+const { mapInteractions } = require('../game-src/scripts/MapInteractions.ts');
 const { CityShadows } = require('../game-src/scripts/CityShadows.ts');
 const { CITY_CAMERA_OFFSET, CITY_CAMERA_START_HALF_HEIGHT, CITY_DESIGN_SIZE } = require('../game-src/scripts/DirectionControl.ts');
 const { themeSpawns, THEMES, MAP_CHOICES, THEME_CELL, CYBER_RAIL_LINES } = require('../game-src/scripts/ThemeMaps.ts');
 const { themeGround, sceneryGeometry, sceneryMeshKey } = require('../game-src/scripts/ThemeGeometry.ts');
-const { Target, LIMIT, START_X, START_Z, radiusFor } = require('../game-src/scripts/World.ts');
+const { World, LIMIT, START_X, START_Z, radiusFor, types } = require('../game-src/scripts/World.ts');
 resolution.deregister();
 
 function mapData(choice, game) {
   const theme = THEMES.find(map => map.id === choice.id);
   const spawns = theme ? themeSpawns(theme) : createSpawns();
-  const shadows = game ? new CityShadows(spawns.length) : null;
+  const interactions = mapInteractions(choice.id,spawns);
+  const world = new World(spawns,theme?.milestones,interactions);
+  const shadows = game ? new CityShadows(world.targets.length) : null;
   const meshes = {};
   const kinds = {};
-  const objects = spawns.map(spawn => {
+  let targetCount = 0;
+  const objects = world.targets.flatMap(target => {
+    if (!target.present) return [];
+    const { spawn } = target;
     const tint = game && !spawn.scenery ? modelTint(spawn.kind, spawn.color) : spawn.color;
     const key = spawn.scenery ? sceneryMeshKey(spawn.scenery,tint) : spawn.kind + '-' + tint;
     const group = spawn.scenery?.id ?? spawn.kind;
-    const target = new Target(spawn);
-    target.moveOnRoute(0);
     shadows?.add(target);
     if (!meshes[key]) meshes[key] = spawn.scenery ? sceneryGeometry(spawn.scenery,tint) : modelGeometry(spawn.kind, tint);
-    const entry = kinds[group] ??= { label: target.form.label, diameter: target.form.diameter, count: 0, key };
-    entry.count++;
-    return [key, target.x, target.z, target.yaw];
+    if (!spawn.decorative) {
+      const entry = kinds[group] ??= { label: target.form.label, diameter: target.form.diameter, count: 0, key };
+      entry.count++;
+      targetCount++;
+    }
+    return [[key, target.x, target.z, target.yaw]];
   });
   const districts = theme?.districts.map(({ name, col, row, accent }) => ({
     name, accent, x: (col - 3) * THEME_CELL, z: (row - 3) * THEME_CELL,
-  }));
+  })) ?? [];
+  if (theme) {
+    const {x,z,form} = theme.signature;
+    districts.push({ name: form.label, accent: form.accent, x, z });
+  } else {
+    districts.push({ name: types.clockExchange.label, ...TOWN_LANDMARK });
+  }
+  const { name, accent, x, z } = MAP_FEATURES[choice.id];
+  districts.push({ name, accent, x, z });
+  districts.push(...interactions.map(({name,accent,x,z}) => ({ name,accent,x,z,mechanism: true })));
   if (theme?.id === 'cyberpunk') {
     for (const { name, from, to, accent } of CYBER_RAIL_LINES) {
       districts.push({ name, accent, x: (from[0]+to[0])/2, z: (from[1]+to[1])/2 });
@@ -59,8 +77,8 @@ function mapData(choice, game) {
   const data = {
     id: choice.id, name: choice.name, detail: choice.detail, accent: choice.accent,
     terrain: theme ? themeGround(theme) : groundGeometry(), limit: LIMIT, start: [START_X, START_Z],
-    ...(districts && { districts }),
-    meshes, objects, kinds: Object.values(kinds).sort((a, b) => a.diameter - b.diameter),
+    districts,
+    meshes, objects, targetCount, kinds: Object.values(kinds).sort((a, b) => a.diameter - b.diameter),
   };
   if (!game) return data;
   const { positions, colors } = shadows.geometry();

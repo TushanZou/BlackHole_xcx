@@ -98,7 +98,7 @@ def render(data, output):
     draw.text((left+38, 49), data["name"], font=title, fill=INK)
     draw.text((left+42, 151), data["detail"], font=normal, fill=MUTED)
     draw.text((width-56, 74), f'{limit*2} × {limit*2} 米', font=heading, anchor="ra", fill=accent)
-    draw.text((width-56, 136), f'{len(data["objects"]):,} 个可吞目标', font=normal, anchor="ra", fill=INK)
+    draw.text((width-56, 136), f'{data["targetCount"]:,} 个可吞目标', font=normal, anchor="ra", fill=INK)
 
     # Paint into a separate viewport to clip the verge while preserving the whole playable area.
     field = Image.new("RGB", (map_width, map_height), color(data["accent"]))
@@ -124,9 +124,15 @@ def render(data, output):
         cx, cy = ox+sx*WORLD_SCALE, oy+sy*WORLD_SCALE
         text_width = field_draw.textlength(district["name"], font=district_font)
         left_edge = cx - text_width/2 - 22
+        fill = color(district["accent"])
+        if district.get("mechanism"):
+            field_draw.ellipse((cx-9,cy-9,cx+9,cy+9), fill=fill, outline=PANEL, width=3)
+            field_draw.line((cx,cy+7,cx,cy+19), fill=fill, width=3)
+            cy += 40
         field_draw.rounded_rectangle((left_edge, cy-26, cx+text_width/2+22, cy+26),
-                                     radius=13, fill=PANEL, outline=color(district["accent"]), width=2)
-        field_draw.text((cx, cy), district["name"], font=district_font, fill=INK, anchor="mm")
+                                     radius=13, fill=PANEL, outline=fill, width=2)
+        field_draw.text((cx, cy), district["name"], font=district_font,
+                        fill=fill if district.get("mechanism") else INK, anchor="mm")
 
     sx, sy = project(data["start"][0], 0, data["start"][1])
     sx, sy = ox+sx*WORLD_SCALE, oy+sy*WORLD_SCALE
@@ -174,7 +180,8 @@ def render(data, output):
     metadata = PngInfo()
     metadata.add_itxt("Title", data["name"])
     metadata.add_text("MapID", data["id"])
-    metadata.add_text("TargetCount", str(len(data["objects"])))
+    metadata.add_text("TargetCount", str(data["targetCount"]))
+    metadata.add_itxt("Interactions", " / ".join(d["name"] for d in data["districts"] if d.get("mechanism")))
     metadata.add_text("PlayableBounds", f"[-{limit}, {limit}] × [-{limit}, {limit}] m")
     image.save(output, compress_level=5, pnginfo=metadata)
 
@@ -182,4 +189,4 @@ def render(data, output):
 if __name__ == "__main__":
     for entry in json.load(sys.stdin.buffer):
         render(entry, Path(sys.argv[1]) / (entry["id"] + ".png"))
-        print(f'{entry["id"]}: {len(entry["objects"])} targets', flush=True)
+        print(f'{entry["id"]}: {entry["targetCount"]} targets', flush=True)
