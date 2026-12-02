@@ -10,7 +10,24 @@
     "scriptsEnable": true,
     "useIsolateContext": true,
     "ignoreDevUnusedFiles": false,
-    "ignoreUploadUnusedFiles": false
+    "ignoreUploadUnusedFiles": false,
+    "es6": false,
+    "compileWorklet": false,
+    "uglifyFileName": false,
+    "uploadWithSourceMap": true,
+    "packNpmManually": false,
+    "packNpmRelationList": [],
+    "minifyWXSS": true,
+    "minifyWXML": true,
+    "localPlugins": false,
+    "disableUseStrict": false,
+    "useCompilerPlugins": false,
+    "condition": false,
+    "babelSetting": {
+      "ignore": [],
+      "disablePlugins": [],
+      "outputPath": ""
+    }
   },
   "compileType": "game",
   "libVersion": "latest",
@@ -39,7 +56,9 @@
     "beforeCompile": "node tools/export-map-previews.cjs"
   },
   "watchOptions": {
-    "ignore": ["map-previews/**"]
+    "ignore": [
+      "map-previews/**"
+    ]
   },
   "packOptions": {
     "ignore": [
