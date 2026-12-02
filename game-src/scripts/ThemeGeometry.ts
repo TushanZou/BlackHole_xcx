@@ -4,6 +4,7 @@ import { CYBER_CANAL, CYBER_RAIL_LINES, CYBER_STREET_PAINT, DESERT_CANYON,
   FARM_DELIVERY_ROUTE, FARM_DELIVERY_WIDTH, FARM_YARDS, RAIL_DECK, THEME_CELL, THEMES, districtAt } from './ThemeMaps';
 import type { ThemeMap } from './ThemeMaps';
 import type { Scenery } from './World';
+import { GROUND_SPAN, MAP_SCALE } from './World';
 import { paintMapFeature } from './MapFeatures';
 import { paintInteractionLot } from './MapInteractions';
 
@@ -70,11 +71,12 @@ function farmYardGround(g: Geometry, x: number, z: number) {
 }
 
 export function themeGround(theme: ThemeMap) {
-  const g = new Geometry();
+  const g = new Geometry(MAP_SCALE);
   const cyber = theme.id === 'cyberpunk';
   const desert = theme.id === 'desert';
   const farm = theme.id === 'farm';
-  g.plane(0,-.022,0,228,228,theme.ground);
+  const verge = GROUND_SPAN / MAP_SCALE;
+  g.plane(0,-.022,0,verge,verge,theme.ground);
   for (const [row, cells] of theme.rows.entries()) {
     for (let col=0; col<cells.length; col++) {
       const x = (col-3)*THEME_CELL, z = (row-3)*THEME_CELL, tile = cells[col];
@@ -460,7 +462,7 @@ export function sceneryMeshKey(form: Scenery, tint: number) {
 }
 
 export function sceneryGeometry(form: Scenery, tint = 0) {
-  const g = new Geometry();
+  const g = new Geometry(MAP_SCALE);
   const { width, height, length } = form;
   const rail = form.id.startsWith('cyberpunk-rail-') ? CYBER_RAIL_LINES[tint-1] : undefined;
   const street = !rail && form.id.startsWith('cyberpunk-') ? CYBER_STREET_PAINT[tint-1] :

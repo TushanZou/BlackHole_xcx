@@ -122,7 +122,7 @@ export class CityGame extends Component {
   private createMapView(effect: EffectAsset, id: string) {
     const theme = THEMES.find(map => map.id === id);
     const spawns = theme ? themeSpawns(theme) : createSpawns();
-    const world = new World(spawns,theme?.milestones,mapInteractions(id,spawns));
+    const world = World.fromLayout(spawns,theme?.milestones,mapInteractions(id,spawns));
     const city = new CityView(this.node, effect, world, theme);
     this.world.onCapture = undefined;
     this.world = world;
