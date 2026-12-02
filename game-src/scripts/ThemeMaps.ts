@@ -225,6 +225,35 @@ const SIGNATURES: Record<ThemeId, readonly [string,SceneryShape,number,number,nu
 };
 
 export const THEME_CELL = 28;
+export const WATER_LEVEL = .009;
+export const LAKE_RADII = [13.4, 12.6] as const;
+export const SALT_LAKE_RADII = [12.85, 12.8] as const;
+export const ISLAND_RADII = [14.7, 13.5] as const;
+export const POND_OFFSET = 4;
+export const POND_RADII = [5.4, 9.1] as const;
+export const LAKE_CHANNEL_WIDTH = 16;
+
+export function patchOutline(x: number, z: number, width: number, length: number, seed: number): Point[] {
+  return Array.from({ length: 16 }, (_, i) => {
+    const angle = i * Math.PI / 8;
+    const edge = 1 + Math.sin(angle*3 + seed) * .09 + Math.sin(angle*5 - seed) * .06;
+    return [x+Math.cos(angle)*width*edge, z-Math.sin(angle)*length*edge];
+  });
+}
+
+export function ribbonOutline([ax,az]: Point, [bx,bz]: Point, width: number): Point[] {
+  const length = Math.hypot(bx-ax,bz-az);
+  const x = (az-bz)*width/(2*length), z = (bx-ax)*width/(2*length);
+  return [[ax-x,az-z],[ax+x,az+z],[bx+x,bz+z],[bx-x,bz-z]];
+}
+
+export function lakeOutline(x: number, z: number, seed: number, desert: boolean): Point[] {
+  const [w,l] = desert ? SALT_LAKE_RADII : LAKE_RADII;
+  const edge = THEME_CELL/2-.2;
+  return patchOutline(x,z,w,l,seed+(desert ? .65 : 0)).map(([px,pz]) =>
+    [Math.max(x-edge,Math.min(x+edge,px)),Math.max(z-edge,Math.min(z+edge,pz))]);
+}
+
 export const FARM_CREEK: readonly Point[] = [[-38,-100],[-43,-75],[-41,-56],[-47,-36],[-39,-17],
   [-40,4],[-45,24],[-43,46],[-34,63],[-30,83],[-28,100]];
 export const FARM_CREEK_WIDTH = 4.3;
@@ -357,7 +386,8 @@ function railSpawns(line: RailLine, tint: number): ScenerySpawn[] {
     guideway.push(place(deck,distance));
     place(pier,distance);
   }
-  place(stop,4.7,3.88);
+  // The orange line starts alongside a lake. Its first platform belongs on the inland side.
+  place(stop,4.7,tint === 2 ? -3.88 : 3.88,tint === 2 ? line.yaw+Math.PI : line.yaw);
   place(stop,line.length-4.7,-3.88,line.yaw+Math.PI);
   place(train,0,0,line.yaw, {
     x: line.from[0], z: line.from[1], length: line.length, yaw: line.yaw,
@@ -560,6 +590,104 @@ export function districtAt(theme: ThemeMap, col: number, row: number): ThemeDist
   return best;
 }
 
+type Bounds = readonly [minX: number, minZ: number, maxX: number, maxZ: number];
+
+const WATER_STRUCTURES = new Set<SceneryShape>(['ship','raft','bridge','waterwheel','fishPen','farmBridge',
+  'desertBridge','aqueduct','railPier','railGuideway','railTrain','salvageTug']);
+const SMALL_BUILDINGS = new Set<SceneryShape>(['tent','hut','stall','dome','farmStand','farmhouse',
+  'tower','silo','pergola','packingShed','greenhouse','cottage','lodge','marketHall','hall','barn',
+  'shrine','factory','hangar','clinic','cornerStore','office','railStop']);
+
+export function requiresDryFoundation(form: Scenery) {
+  return !WATER_STRUCTURES.has(form.shape) && (form.mass >= 26 || SMALL_BUILDINGS.has(form.shape));
+}
+
+function inOutline(x: number, z: number, outline: readonly Point[]) {
+  let inside = false;
+  for (let i=0, j=outline.length-1; i<outline.length; j=i++) {
+    const [ax,az] = outline[j], [bx,bz] = outline[i];
+    if ((az > z) !== (bz > z) && x < ax+(bx-ax)*(z-az)/(bz-az)) inside = !inside;
+  }
+  return inside;
+}
+
+function shoreCrosses(outline: readonly Point[], [left,near,right,far]: Bounds) {
+  for (let i=0; i<outline.length; i++) {
+    const [ax,az] = outline[i], [bx,bz] = outline[(i+1)%outline.length];
+    if (ax >= left && ax <= right && az >= near && az <= far) return true;
+    for (const x of [left,right]) {
+      if ((ax < x) === (bx < x)) continue;
+      const z = az+(bz-az)*(x-ax)/(bx-ax);
+      if (z >= near && z <= far) return true;
+    }
+    for (const z of [near,far]) {
+      if ((az < z) === (bz < z)) continue;
+      const x = ax+(bx-ax)*(z-az)/(bz-az);
+      if (x >= left && x <= right) return true;
+    }
+  }
+  return false;
+}
+
+// Build reservations from the same outlines and dimensions used by the ground mesh.
+export function themeShoreline(theme: ThemeMap) {
+  const water: { outline: readonly Point[]; bounds: Bounds }[] = [];
+  const islands = new Map<number, readonly Point[]>();
+  const add = (outline: readonly Point[]) => {
+    const xs = outline.map(([x]) => x), zs = outline.map(([,z]) => z);
+    water.push({ outline, bounds: [Math.min(...xs),Math.min(...zs),Math.max(...xs),Math.max(...zs)] });
+  };
+  const rectangle = (x: number, z: number, width: number, length: number) =>
+    add(ribbonOutline([x,z-length/2],[x,z+length/2],width));
+  const waterway = (path: readonly Point[], width: number, sides: number) => {
+    for (const [i, point] of path.entries()) {
+      if (i) add(ribbonOutline(path[i-1],point,width));
+      add(Array.from({ length: sides }, (_, vertex) => {
+        const angle = vertex*Math.PI*2/sides;
+        return [point[0]+Math.cos(angle)*width/2,point[1]-Math.sin(angle)*width/2];
+      }));
+    }
+  };
+
+  for (const [row, cells] of theme.rows.entries()) {
+    for (const [col, cell] of [...cells].entries()) {
+      const x = (col-3)*THEME_CELL, z = (row-3)*THEME_CELL, seed = row*3.1+col*1.7;
+      if (cell === '~') {
+        if (theme.id === 'space') continue; // Lunar craters are dry terrain.
+        const desert = theme.id === 'desert';
+        add(lakeOutline(x,z,seed,desert));
+        if (!desert && cells[col+1] === '~') add(ribbonOutline([x,z],[x+THEME_CELL,z],LAKE_CHANNEL_WIDTH));
+        if (!desert && theme.rows[row+1]?.[col] === '~') add(ribbonOutline([x,z],[x,z+THEME_CELL],LAKE_CHANNEL_WIDTH));
+        continue;
+      }
+      if (theme.id === 'pirate') islands.set(row*7+col,patchOutline(x,z,ISLAND_RADII[0],ISLAND_RADII[1],seed));
+      if (theme.id === 'farm' && Object.values(FARM_YARDS).some(([px,pz]) => x === px && z === pz)) continue;
+      const { layout } = districtAt(theme,col,row);
+      if (layout === 'fishPonds') add(patchOutline(x+POND_OFFSET,z,POND_RADII[0],POND_RADII[1],seed));
+      if (theme.id === 'desert' && layout === 'garden') rectangle(x+2.2,z,1.1,25);
+    }
+  }
+  if (theme.landform && theme.landform.surface !== 'moonway') waterway(theme.landform.path,theme.landform.width,14);
+  if (theme.id === 'farm') waterway(FARM_CREEK,FARM_CREEK_WIDTH,12);
+  if (theme.id === 'cyberpunk') {
+    const { x, from, to, width } = CYBER_CANAL;
+    rectangle(x,(from+to)/2,width,to-from);
+  }
+
+  return (x: number, z: number, hw: number, hl: number) => {
+    const footprint: Bounds = [x-hw,z-hl,x+hw,z+hl];
+    const [left,near,right,far] = footprint;
+    for (const { outline, bounds: [ax,az,bx,bz] } of water) {
+      if (right < ax || left > bx || far < az || near > bz) continue;
+      if (inOutline(x,z,outline) || shoreCrosses(outline,footprint)) return false;
+    }
+    if (theme.id !== 'pirate') return true;
+    const col = Math.round(x/THEME_CELL)+3, row = Math.round(z/THEME_CELL)+3;
+    const island = islands.get(row*7+col);
+    return !!island && inOutline(x,z,island) && !shoreCrosses(island,footprint);
+  };
+}
+
 const BUILDING_SITES: Record<DistrictLayout, readonly Point[]> = {
   court: [[-7,-7],[7,-7],[7,7],[-7,7],[-8,0],[8,0],[0,8],[0,-8]],
   lanes: [[-7,-8],[7,-7],[-7,7],[7,8],[-7,0],[7,0],[0,9],[0,-9]],
@@ -574,7 +702,7 @@ const BUILDING_SITES: Record<DistrictLayout, readonly Point[]> = {
   saltworks: [[-7,-8],[5,-8],[-7,5],[5,7],[8,0],[-8,0],[0,8],[0,-8]],
   canyon: [[0,0],[7,-8],[-8,-7],[-7,7],[8,8],[8,1],[-8,-1],[0,-8]],
   farmMarket: [[-7,-7],[8,-7],[-7,7],[7,7],[0,-9],[-9,0],[9,0],[0,8]],
-  fishPonds: [[-7,-6],[-7,7],[5,-7],[6,7],[-9,0],[7,0],[0,9],[0,-9]],
+  fishPonds: [[-7,-6],[-7,6],[-6,0],[-3,7],[-3,-7],[0,9],[0,-9],[7,0]],
 };
 
 const CLUSTERS: Record<DistrictLayout, readonly Point[]> = {
@@ -609,6 +737,7 @@ export function themeSpawns(theme: ThemeMap): Spawn[] {
   const desert = theme.id === 'desert';
   const farm = theme.id === 'farm';
   const common = base.slice(0,7);
+  const dryFoundation = themeShoreline(theme);
   const landform = theme.landform;
   const cut = landform && landform.surface !== 'glacier' && landform.surface !== 'moonway'
     ? pathSegments(landform.path) : [];
@@ -662,6 +791,7 @@ export function themeSpawns(theme: ThemeMap): Spawn[] {
       for (const [px,pz,pw,pl] of authoredFootprints) {
         if (Math.abs(px-x) < THEME_CELL/2+pw && Math.abs(pz-z) < THEME_CELL/2+pl) bounds.push([px-x,pz-z,pw,pl]);
       }
+      let blockedByWater = false;
       const tryPlace = (form: Scenery, dx: number, dz: number, turn = 0, moving = false, repeatedProp = false) => {
         const hw = (turn % 2 ? form.length : form.width)*.5+.20 + (moving ? 2.1*(turn%2) : 0);
         const hl = (turn % 2 ? form.width : form.length)*.5+.20 + (moving ? 2.1*(1-turn%2) : 0);
@@ -669,6 +799,10 @@ export function themeSpawns(theme: ThemeMap): Spawn[] {
         const centerZ = dz + (moving ? 2.1*Math.cos(turn*Math.PI/2) : 0);
         if (Math.abs(centerX)+hw > 13.4 || Math.abs(centerZ)+hl > 13.4 ||
             bounds.some(([px,pz,pw,pl]) => Math.abs(centerX-px)<hw+pw && Math.abs(centerZ-pz)<hl+pl)) return false;
+        if (!moving && requiresDryFoundation(form) && !dryFoundation(x+centerX,z+centerZ,hw,hl)) {
+          blockedByWater = true;
+          return false;
+        }
         const corridors = desert ? CANYON_SEGMENTS : farm ? FARM_CREEK_SEGMENTS :
           cyber && form.height > RAIL_DECK-.75 ? CYBER_RAIL_LINES :
           form.shape === 'raft' || form.shape === 'ship' || form.shape === 'bridge' ? [] : cut;
@@ -717,6 +851,7 @@ export function themeSpawns(theme: ThemeMap): Spawn[] {
       if (base[4].vehicle && !start && cell !== '*') tryPlace(base[4],0,0,0,true);
       for (const [index, form] of structures.entries()) {
         if (centeredLandmark && index === 0) continue;
+        blockedByWater = false;
         const offset = anchor ? 0 : variant;
         let placed = false;
         for (let i=0; i<sites.length; i++) {
@@ -726,7 +861,15 @@ export function themeSpawns(theme: ThemeMap): Spawn[] {
             break;
           }
         }
-        if (!placed && anchor && (farm || landform)) LANDMARK_EDGE_SITES.some(([dx,dz]) => tryPlace(form,dx,dz,variant));
+        if (!placed && anchor && (farm || landform)) {
+          placed = LANDMARK_EDGE_SITES.some(([dx,dz]) => tryPlace(form,dx,dz,variant));
+        }
+        if (!placed && blockedByWater) {
+          // Search both banks of the same lot before giving up its building.
+          for (const dx of [-8,-4,0,4,8]) {
+            if ([-8,-4,0,4,8].some(dz => tryPlace(form,dx,dz,variant))) break;
+          }
+        }
       }
       const clusters = CLUSTERS[district.layout];
       const local = [...district.props.slice(0,4), ...base.slice(0,4)];

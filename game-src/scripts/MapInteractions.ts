@@ -19,7 +19,7 @@ const LOTS: Record<MapId, readonly [x: number,z: number,w: number,l: number,colo
   town: [14,-57,4.8,4.5,0xD1C4AB], grassland: [84,-56,5.5,5.8,0xA6AC75],
   forest: [-84,-3,5.5,5.8,0x607D71], desert: [28,-68,5.3,5.4,0xBC9579],
   cyberpunk: [29,-66,5.4,5.1,0x403958], pirate: [56,70,5.5,5.7,0x756D60],
-  snow: [-84,-42,5.7,5.6,0xA3BECA], volcano: [83,-14,5.4,5.7,0x6E5C5C],
+  snow: [-84,-42,5.7,5.6,0xA3BECA], volcano: [83,-6,5.4,5.7,0x6E5C5C],
   farm: [51,64,5.7,3.8,0x98A968], space: [84,-42,5.6,5.4,0x7A8795],
   ruins: [-27,-43,5.4,5.6,0xABA08A],
 };
