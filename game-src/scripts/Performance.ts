@@ -1,4 +1,5 @@
 import type { SceneryShape, World } from './World';
+import { MAP_SCALE } from './World';
 
 export class PerformanceMonitor {
   private readonly intervals = new Float32Array(32768);
@@ -94,7 +95,7 @@ export class CityStressTest {
     this.initialTime = now;
     this.mapId = mapId;
     const profile = mapId === 'cyberpunk' || mapId === 'farm' ? THEMED_STRESS[mapId] : null;
-    this.route = profile?.route ?? STRESS_ROUTE;
+    this.route = (profile?.route ?? STRESS_ROUTE).map(([x,z]) => [x*MAP_SCALE,z*MAP_SCALE]);
     this.required = profile?.targets ?? [];
     world.reset('maximum');
     [world.x, world.z] = this.route[0];
@@ -109,7 +110,7 @@ export class CityStressTest {
     const dx = x - world.x;
     const dz = z - world.z;
     const distance = Math.hypot(dx, dz);
-    const travel = 10 * Math.min(dt, .05);
+    const travel = 10 * MAP_SCALE * Math.min(dt, .05);
     if (distance <= travel) {
       world.step(dt, dx, dz);
       if (this.waypoint < this.route.length - 1) {

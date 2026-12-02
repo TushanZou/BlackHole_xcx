@@ -1,8 +1,12 @@
 export const ROUND_SECONDS = 180;
 export const MAX_DIAMETER = 22.5;
-export const START_X = -9;
-export const START_Z = 9;
-export const LIMIT = 100;
+export const LIMIT = 75;
+// Layout data and geometry are authored in the same coordinate space.
+export const LAYOUT_LIMIT = 100;
+export const MAP_SCALE = LIMIT / LAYOUT_LIMIT;
+export const GROUND_SPAN = (LIMIT + 14) * 2;
+export const START_X = -9 * MAP_SCALE;
+export const START_Z = 9 * MAP_SCALE;
 const START_RADIUS = .75;
 const RADIUS_SQUARED_PER_MASS = .085;
 const MAX_RADIUS = MAX_DIAMETER / 2;
@@ -155,9 +159,11 @@ export class Target {
 
   get route() { return this.routeOverride ?? this.spawn.route; }
 
-  constructor(spawn: Spawn) {
+  constructor(spawn: Spawn, footprintScale = 1) {
     this.spawn = spawn;
-    this.form = spawn.kind === 'scenery' ? spawn.scenery : types[spawn.kind];
+    const form = spawn.kind === 'scenery' ? spawn.scenery : types[spawn.kind];
+    this.form = footprintScale === 1 ? form :
+      { ...form, width: form.width * footprintScale, length: form.length * footprintScale };
     this.vehicle = spawn.kind === 'scenery' ? !!spawn.scenery.vehicle
       : spawn.kind === 'car' || spawn.kind === 'bus' || spawn.kind === 'van';
     this.fallStyle = spawn.kind === 'scenery' ? LANDMARK_FALLS[spawn.scenery.shape] ?? 'standard' :
@@ -357,25 +363,45 @@ export class World {
     stages: { spec: InteractionStage; target: Target }[]; fired: boolean; held: number; captured: number }[];
   private readonly controls = new Map<Target, { index: number; choice: number }>();
   private readonly barriers: Target[];
+  private readonly holdRadiusSquared: number;
   private readonly stages: { spec: InteractionStage; target: Target; at: number;
     origin?: readonly [x: number, y: number, z: number, pitch: number, yaw: number] }[] = [];
   private interactionMessage = '';
   private interactionMessageUntil = 0;
 
+  static fromLayout(spawns: Spawn[], unlocks?: readonly TargetForm[], interactions?: readonly MapInteraction[]) {
+    return new World(spawns, unlocks, interactions, MAP_SCALE);
+  }
+
   constructor(spawns: Spawn[], unlocks: readonly TargetForm[] = milestones.map(kind => types[kind]),
-    interactions: readonly MapInteraction[] = []) {
+    interactions: readonly MapInteraction[] = [], layoutScale = 1) {
     this.unlocks = unlocks;
-    const targets = spawns.map(spawn => new Target(spawn));
-    const bySpawn = new Map(targets.map(target => [target.spawn,target] as const));
+    this.holdRadiusSquared = (1.15*layoutScale)**2;
+    const targets: Target[] = [];
+    // Guideways and interaction stages refer to the same authored spawn objects.
+    const bySpawn = new Map<Spawn, Target>();
+    const fitRoute = (route?: Route): Route | undefined => {
+      if (!route || layoutScale === 1) return route;
+      const { x, z, length, speed, offset, journey } = route;
+      return { ...route, x: x*layoutScale, z: z*layoutScale, length: length*layoutScale,
+        speed: speed*layoutScale, offset: offset*layoutScale, journey: journey && {
+          ...journey, legs: journey.legs.map(leg => ({
+            ...leg, x: leg.x*layoutScale, z: leg.z*layoutScale, length: leg.length*layoutScale,
+          })),
+        } };
+    };
     const bind = (spawn: Spawn) => {
       let target = bySpawn.get(spawn);
       if (!target) {
-        target = new Target(spawn);
+        const placed = layoutScale === 1 ? spawn :
+          { ...spawn, x: spawn.x*layoutScale, z: spawn.z*layoutScale, route: fitRoute(spawn.route) };
+        target = new Target(placed,layoutScale);
         bySpawn.set(spawn,target);
         targets.push(target);
       }
       return target;
     };
+    spawns.forEach(bind);
     this.interactions = interactions.map((spec,index) => ({ spec, fired: false, held: 0, captured: 0,
       controls: spec.controls.map((spawn,choice) => {
         const target = bind(spawn);
@@ -385,13 +411,17 @@ export class World {
       stages: spec.stages.map(stage => {
         const target = bind(stage.spawn);
         target.initiallyHidden ||= !!stage.hidden;
+        const motion = stage.motion && layoutScale !== 1 ? {
+          ...stage.motion, to: [stage.motion.to[0]*layoutScale,stage.motion.to[1]*layoutScale] as const,
+        } : stage.motion;
+        const route = fitRoute(stage.route);
         const endpoints = [...(target.interactionBounds ?? [])];
-        if (stage.motion) endpoints.push(stage.motion.to);
-        for (const leg of stage.route?.journey?.legs ?? []) {
+        if (motion) endpoints.push(motion.to);
+        for (const leg of route?.journey?.legs ?? []) {
           endpoints.push([leg.x,leg.z],[leg.x+leg.dx*leg.length,leg.z+leg.dz*leg.length]);
         }
         if (endpoints.length) target.interactionBounds = endpoints;
-        return {spec: stage,target};
+        return {spec: { ...stage, motion, route },target};
       }),
     }));
     this.barriers = interactions.flatMap(spec => spec.barriers?.map(bind) ?? []);
@@ -640,7 +670,7 @@ export class World {
     for (const [index, state] of this.interactions.entries()) {
       if (state.fired || state.spec.mode !== 'hold') continue;
       const {x,z} = state.controls[0];
-      state.held = (x-this.x)**2+(z-this.z)**2 <= 1.15 ** 2 ? state.held+dt : 0;
+      state.held = (x-this.x)**2+(z-this.z)**2 <= this.holdRadiusSquared ? state.held+dt : 0;
       if (state.held >= .6-1e-8) this.fireInteraction(index,0);
     }
     for (let i = this.stages.length-1; i >= 0; i--) {

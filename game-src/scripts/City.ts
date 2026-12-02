@@ -1,4 +1,5 @@
 import type { Kind, Spawn } from './World';
+import { GROUND_SPAN, LAYOUT_LIMIT, MAP_SCALE } from './World';
 import { MAP_FEATURES, paintMapFeature } from './MapFeatures';
 import { interactionLot, paintInteractionLot, TOWN_SHORTCUT } from './MapInteractions';
 
@@ -16,7 +17,7 @@ export function modelTint(kind: Kind, tint: number) {
   return UNTINTED_MODELS.has(kind) ? 0 : kind === 'planter' ? tint % 2 : tint;
 }
 
-const CITY_HALF = 100;
+const CITY_HALF = LAYOUT_LIMIT;
 export const TOWN_LANDMARK = { x: 14, z: -38.5, accent: 0xF4C171 };
 const ROAD_SEGMENTS = [[-96,-76],[-72,-53],[-49,-30],[-22,-6],[6,22],[30,49],[53,72],[76,96]] as const;
 const ROADS = [-26,0,26].map(center => ({
@@ -104,8 +105,15 @@ export type VertexData = { positions: number[]; normals: number[]; uvs: number[]
 
 export class Geometry {
   readonly data: VertexData = { positions: [], normals: [], uvs: [], colors: [], indices: [] };
+  private readonly horizontalScale: number;
 
-  face(points: number[], color: number, walkWeight = 0, surface = 0) {
+  constructor(horizontalScale = 1) {
+    this.horizontalScale = horizontalScale;
+  }
+
+  face(vertices: number[], color: number, walkWeight = 0, surface = 0) {
+    const points = this.horizontalScale === 1 ? vertices :
+      vertices.map((coordinate, i) => i % 3 === 1 ? coordinate : coordinate * this.horizontalScale);
     const { positions, normals, uvs, colors, indices } = this.data;
     const first = positions.length / 3;
     const r = ((color >> 16) & 255) / 255;
@@ -472,9 +480,9 @@ export function createSpawns(): Spawn[] {
 }
 
 export function groundGeometry() {
-  const g = new Geometry();
+  const g = new Geometry(MAP_SCALE);
   // The grass verge extends beyond the playable roads to support the hole at the boundary.
-  const verge = (CITY_HALF + 14) * 2;
+  const verge = GROUND_SPAN / MAP_SCALE;
   g.plane(0, -.022, 0, verge, verge, 0xB5C2A3);
   const asphalt = 0x637582;
   const curb = 0xFFF0D9;
@@ -632,7 +640,7 @@ export function groundGeometry() {
 }
 
 export function modelGeometry(kind: Kind, tint: number) {
-  const g = new Geometry();
+  const g = new Geometry(MAP_SCALE);
   const color = palette[tint];
   if (kind === 'clockExchange') {
     g.box(0,0,0,11.8,.6,9.5,0xA18169);

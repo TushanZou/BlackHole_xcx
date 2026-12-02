@@ -15,7 +15,7 @@ const views = [
 
 const resolution = registerHooks({
   resolve(specifier, context, next) {
-    if (specifier === './MapFeatures' || specifier === './MapInteractions' ||
+    if (['./MapFeatures', './MapInteractions', './World'].includes(specifier) ||
         (context.parentURL?.endsWith('/ThemeGeometry.ts') && (specifier === './City' || specifier === './ThemeMaps')) ||
         (context.parentURL?.endsWith('/ThemeMaps.ts') && specifier === './ThemeDistricts')) {
       return next(specifier + '.ts', context);
@@ -30,14 +30,14 @@ const { CityShadows } = require('../game-src/scripts/CityShadows.ts');
 const { CITY_CAMERA_OFFSET, CITY_CAMERA_START_HALF_HEIGHT, CITY_DESIGN_SIZE } = require('../game-src/scripts/DirectionControl.ts');
 const { themeSpawns, THEMES, MAP_CHOICES, THEME_CELL, CYBER_RAIL_LINES } = require('../game-src/scripts/ThemeMaps.ts');
 const { themeGround, sceneryGeometry, sceneryMeshKey } = require('../game-src/scripts/ThemeGeometry.ts');
-const { World, LIMIT, START_X, START_Z, radiusFor, types } = require('../game-src/scripts/World.ts');
+const { World, LIMIT, MAP_SCALE, START_X, START_Z, radiusFor, types } = require('../game-src/scripts/World.ts');
 resolution.deregister();
 
 function mapData(choice, game) {
   const theme = THEMES.find(map => map.id === choice.id);
   const spawns = theme ? themeSpawns(theme) : createSpawns();
   const interactions = mapInteractions(choice.id,spawns);
-  const world = new World(spawns,theme?.milestones,interactions);
+  const world = World.fromLayout(spawns,theme?.milestones,interactions);
   const shadows = game ? new CityShadows(world.targets.length) : null;
   const meshes = {};
   const kinds = {};
@@ -77,7 +77,7 @@ function mapData(choice, game) {
   const data = {
     id: choice.id, name: choice.name, detail: choice.detail, accent: choice.accent,
     terrain: theme ? themeGround(theme) : groundGeometry(), limit: LIMIT, start: [START_X, START_Z],
-    districts,
+    districts: districts.map(marker => ({ ...marker, x: marker.x*MAP_SCALE, z: marker.z*MAP_SCALE })),
     meshes, objects, targetCount, kinds: Object.values(kinds).sort((a, b) => a.diameter - b.diameter),
   };
   if (!game) return data;
