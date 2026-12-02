@@ -12,6 +12,7 @@ const SLAB: Size = [3.9,13,2.3,.22,1.32];
 const GOLD = 0xFFCD77;
 const AQUA = 0x73E4D6;
 const CREAM = 0xFFE8B1;
+export const TOWN_SHORTCUT: Point = [-12.6, 14.7];
 
 // Center, half-width and half-length of the second interaction's reserved lot.
 const LOTS: Record<MapId, readonly [x: number,z: number,w: number,l: number,color: number]> = {
@@ -36,6 +37,12 @@ export function paintInteractionLot(g: Geometry, id: MapId) {
     g.disk(x,.024,z,2.75,0xAA9787,28);
     g.disk(x,.025,z,2.50,0xC8B6A6,28);
     g.disk(x,.026,z,2.26,0xB5A797,28);
+    const [gateX,gateZ] = TOWN_SHORTCUT;
+    g.plane(gateX,.022,gateZ+1.05,3.4,5.7,0xA89C89);
+    for (const side of [-1,1]) {
+      g.plane(gateX+side*1.6,.023,gateZ+1.05,.09,5.7,CREAM);
+      g.plane(gateX,.023,gateZ+side*.65,3.0,.08,GOLD);
+    }
   }
   if (id === 'forest') {
     g.plane(x,.023,z-1.72,8.65,6.7,0x416D73);
@@ -45,9 +52,9 @@ export function paintInteractionLot(g: Geometry, id: MapId) {
 }
 
 function scene(id: MapId, index: number, name: string, hint: string, notice: string,
-  mode: MapInteraction['mode'], deadline?: number) {
+  mode: MapInteraction['mode'], { deadline, center }: { deadline?: number; center?: Point } = {}) {
   const {x,z,accent} = MAP_FEATURES[id];
-  const [cx,cz] = index ? LOTS[id] : [x,z];
+  const [cx,cz] = center ?? (index ? LOTS[id] : [x,z]);
   const controls: Spawn[] = [];
   const stages: MapInteraction['stages'][number][] = [];
   let serial = 0;
@@ -62,8 +69,8 @@ function scene(id: MapId, index: number, name: string, hint: string, notice: str
       vehicle: shape === 'wagon' || shape === 'pony' || shape === 'tractor' || shape === 'deliveryRover',
     } };
   };
-  const key = (point: Point, label: string, color = GOLD) => {
-    controls.push(piece(label,'mechanismKey',point,[1.32,2,.70,.68,.68],0x425966,color));
+  const key = (point: Point, label: string, color = GOLD, height = .68) => {
+    controls.push(piece(label,'mechanismKey',point,[1.32,2,.70,.68,height],0x425966,color));
   };
   const pad = (point: Point) => {
     controls.push(piece(name,'mechanismPad',point,[0,0,2.12,2.12,.024],0x273F49,AQUA,0,true));
@@ -89,8 +96,8 @@ function scene(id: MapId, index: number, name: string, hint: string, notice: str
     }) };
     stages.push({spawn,choice,route:{...spawn.route,journey,length:journey.legs.reduce((sum,leg) => sum+leg.length,0)}});
   };
-  const finish = (): MapInteraction => ({ name, x: controls[0].x, z: controls[0].z,
-    accent: mode === 'hold' ? AQUA : GOLD, hint, notice, mode, controls, stages, deadline });
+  const finish = (barriers?: readonly Spawn[]): MapInteraction => ({ name, x: controls[0].x, z: controls[0].z,
+    accent: mode === 'hold' ? AQUA : GOLD, hint, notice, mode, controls, stages, deadline, barriers });
   return { key,pad,piece,motion,reveal,route,finish };
 }
 
@@ -110,7 +117,17 @@ const MAP_INTERACTIONS: Record<MapId, (spawns: readonly Spawn[]) => readonly Map
     fountain.motion(water,[0,0],.9,{toY:-.16,vanish:true});
     for (const x of [-1.45,0,1.45]) fountain.reveal('许愿硬币','drum',[x,1.1],[.9,1,.38,.38,.16],.88,GOLD);
     fountain.reveal('喷泉许愿盒','crate',[0,-1.15],MEDIUM,1.03,0x9B7C56);
-    return [market.finish(),fountain.finish()];
+
+    const loading = scene('town',2,'卸货捷径','吞掉金色门锁 · 打开卸货侧门','卸货侧门已解锁','any',
+      { center: TOWN_SHORTCUT });
+    loading.key([0,-.43],'卸货侧门锁',GOLD,1.48);
+    const gate = loading.piece('卸货侧门','mechanismSlab',[0,0],[0,0,3.4,.24,1.2],0x648982,GOLD,0,true);
+    const left = loading.piece('卸货围栏','mechanismSlab',[-3.47,0],
+      [0,0,3.72,.48,1.56],0x847467,0xD0B49A,0,true);
+    const right = loading.piece('卸货围栏','mechanismSlab',[2.55,0],
+      [0,0,1.8,.48,1.56],0x847467,0xD0B49A,0,true);
+    loading.motion(gate,[-3.46,0],.62);
+    return [market.finish(),fountain.finish(),loading.finish([gate,left,right])];
   },
   grassland: () => {
     const race = scene('grassland',0,'赛马起跑','选红牌或蓝牌 · 放出练习马','赛马起跑，去终点拦截','any');
@@ -264,7 +281,8 @@ const MAP_INTERACTIONS: Record<MapId, (spawns: readonly Spawn[]) => readonly Map
     return [honey.finish(),cows.finish()];
   },
   space: () => {
-    const port = scene('space',0,'样本车改泊','吞导航灯 · 样本车改泊（45秒前）','备用卸货位启用，样本车将改泊','any',45);
+    const port = scene('space',0,'样本车改泊','吞导航灯 · 样本车改泊（45秒前）','备用卸货位启用，样本车将改泊','any',
+      { deadline: 45 });
     port.key([-2.55,5.2],'左道导航灯',0x85DCFC);
     port.key([2.55,5.2],'右道导航灯',0x85DCFC);
     for (const [i,rover] of MAP_FEATURES.space.spawns.filter(spawn => spawn.route).entries()) {

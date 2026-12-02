@@ -1,6 +1,6 @@
 import type { Kind, Spawn } from './World';
 import { MAP_FEATURES, paintMapFeature } from './MapFeatures';
-import { interactionLot, paintInteractionLot } from './MapInteractions';
+import { interactionLot, paintInteractionLot, TOWN_SHORTCUT } from './MapInteractions';
 
 const pi = Math.PI;
 const palette = [0xEF7960, 0xEABC62, 0x5C98BF, 0xF1EFE2, 0x72B1A1, 0xB889AA];
@@ -464,6 +464,10 @@ export function createSpawns(): Spawn[] {
   place('stall', -17.1, 14, 0);
   place('stall', -19.15, 14, 1);
   place('shelter', -20.6, 5.53, 0, pi/2);
+  const [gateX,gateZ] = TOWN_SHORTCUT;
+  place('parcel',gateX+.38,gateZ+2.2,0);
+  place('crate',gateX-.35,gateZ+3.15,0);
+  place('barrel',gateX+.22,gateZ+4.3,1);
   return spawns;
 }
 
