@@ -1423,6 +1423,20 @@ export function sceneryGeometry(form: Scenery, tint = 0) {
     }
     b(0,.86,0,1,.12,.98,main);
     break;
+  case 'fish': {
+    const head = [0,.5,.49], tail = [0,.48,-.31];
+    const body = [[0,.88,.04],[.49,.48,.04],[0,.12,.04],[-.49,.48,.04]];
+    for (let i=0; i<body.length; i++) {
+      const edge = body[(i+1)%body.length];
+      const color = i === 1 || i === 2 ? accent : main;
+      sheet([head,body[i],edge],color);
+      sheet([tail,edge,body[i]],color);
+    }
+    sheet([tail,[0,.88,-.5],[0,.14,-.5]],accent);
+    sheet([[0,.82,.16],[0,1,-.06],[0,.69,-.25]],accent);
+    for (const x of [-.2,.2]) b(x,.54,.28,.083,.10,.04,dark);
+    break;
+  }
   case 'fishPen':
     b(0,0,0,.91,.19,.88,0x73A6A3);
     for (const side of [-1,1]) {

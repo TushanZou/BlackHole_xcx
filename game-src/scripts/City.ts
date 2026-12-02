@@ -186,8 +186,8 @@ export class Geometry {
 
 export function createSpawns(): Spawn[] {
   const spawns: Spawn[] = [];
-  const place = (kind: Kind, x: number, z: number, color = spawns.length % 6, yaw = 0) =>
-    spawns.push({ kind, x, z, color, yaw });
+  const place = (kind: Kind, x: number, z: number, color = spawns.length % 6, yaw = 0, repeatedProp = false) =>
+    spawns.push({ kind, x, z, color, yaw, repeatedProp });
   const move = (kind: Kind, x: number, z: number, length: number, yaw: number, speed: number, offset: number) =>
     spawns.push({ kind, x, z, yaw, color: spawns.length % 6, route: { x, z, length, yaw, speed, offset } });
 
@@ -268,8 +268,11 @@ export function createSpawns(): Spawn[] {
       spawns.push(...MAP_FEATURES.town.spawns);
       continue;
     }
-    const at = (kind: Kind, dx: number, dz: number, color = 0, yaw = 0) =>
-      place(kind, x + dx, z + dz, color, yaw);
+    const placedKinds = new Set<Kind>();
+    const at = (kind: Kind, dx: number, dz: number, color = 0, yaw = 0) => {
+      place(kind, x + dx, z + dz, color, yaw, placedKinds.has(kind));
+      placedKinds.add(kind);
+    };
     if (x === TOWN_LANDMARK.x && z === TOWN_LANDMARK.z) {
       at('clockExchange',0,0);
       for (const side of [-1,1]) {

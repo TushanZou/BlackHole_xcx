@@ -600,9 +600,9 @@ const LANDMARK_EDGE_SITES: readonly Point[] = [
 
 export function themeSpawns(theme: ThemeMap): Spawn[] {
   const spawns: Spawn[] = [];
-  const place = (scenery: Scenery, x: number, z: number, yaw = 0, moving = false, color = 0) => {
+  const place = (scenery: Scenery, x: number, z: number, yaw = 0, moving = false, color = 0, repeatedProp = false) => {
     const route = moving ? { x, z, yaw, length: 4.2, speed: .82, offset: 1 } : undefined;
-    spawns.push({ kind: 'scenery', scenery, color, x, z, yaw, route });
+    spawns.push({ kind: 'scenery', scenery, color, x, z, yaw, route, repeatedProp });
   };
   const base = theme.props;
   const cyber = theme.id === 'cyberpunk';
@@ -662,7 +662,7 @@ export function themeSpawns(theme: ThemeMap): Spawn[] {
       for (const [px,pz,pw,pl] of authoredFootprints) {
         if (Math.abs(px-x) < THEME_CELL/2+pw && Math.abs(pz-z) < THEME_CELL/2+pl) bounds.push([px-x,pz-z,pw,pl]);
       }
-      const tryPlace = (form: Scenery, dx: number, dz: number, turn = 0, moving = false) => {
+      const tryPlace = (form: Scenery, dx: number, dz: number, turn = 0, moving = false, repeatedProp = false) => {
         const hw = (turn % 2 ? form.length : form.width)*.5+.20 + (moving ? 2.1*(turn%2) : 0);
         const hl = (turn % 2 ? form.width : form.length)*.5+.20 + (moving ? 2.1*(1-turn%2) : 0);
         const centerX = dx + (moving ? 2.1*Math.sin(turn*Math.PI/2) : 0);
@@ -698,7 +698,7 @@ export function themeSpawns(theme: ThemeMap): Spawn[] {
           const swatch = Math.abs(Math.round((x+dx)*17.3+(z+dz)*31.7));
           tint = !cyber || swatch%4 < 2 ? districtTint : (swatch%CYBER_STREET_PAINT.length)+1;
         }
-        place(form,x+dx,z+dz,turn*Math.PI/2,moving,tint);
+        place(form,x+dx,z+dz,turn*Math.PI/2,moving,tint,repeatedProp);
         return true;
       };
       const variant = (row*5 + col*7 + theme.id.length) % 4;
@@ -737,12 +737,16 @@ export function themeSpawns(theme: ThemeMap): Spawn[] {
       };
       // Cycle through the roster on successful placements so small objects cannot crowd it out.
       let next = 3;
+      const placedForms = new Set<Scenery>();
       const limit = start ? 42 : 60+Math.floor(random()*12);
       for (let attempt=0; attempt<480 && spawns.length-countBefore<limit; attempt++) {
         const [cx,cz] = clusters[Math.floor(random()*clusters.length)];
         const dx = cx+(random()-.5)*8, dz = cz+(random()-.5)*8;
         const form = local[next];
-        if (tryPlace(form,dx,dz,Math.floor(random()*4))) next = (next+1)%local.length;
+        if (tryPlace(form,dx,dz,Math.floor(random()*4),false,!start && placedForms.has(form))) {
+          placedForms.add(form);
+          next = (next+1)%local.length;
+        }
       }
     }
   }

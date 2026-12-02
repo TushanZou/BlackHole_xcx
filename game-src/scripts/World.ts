@@ -83,7 +83,7 @@ export type SceneryShape = 'seed' | 'flower' | 'rock' | 'crate' | 'mushroom' | '
   'camel' | 'desertBazaar' | 'adobeHouse' | 'mesa' | 'saltRack' | 'saltMound' |
   'rockTemple' | 'aqueduct' | 'fossil' | 'desertBridge' |
   'fruitTree' | 'farmStand' | 'farmhouse' | 'chicken' | 'cow' | 'dairyBarn' | 'packingShed' |
-  'coldStore' | 'millComplex' | 'hive' | 'fishPen' | 'farmBridge' |
+  'coldStore' | 'millComplex' | 'hive' | 'fish' | 'fishPen' | 'farmBridge' |
   'pony' | 'pastureArena' | 'canopyTower' | 'harborDrydock' | 'poleGauge' |
   'auroraStation' | 'thermalPlant' | 'orbitalDome' | 'mosaicWall' | 'amphitheater' |
   'windGate' | 'canopyLibrary' | 'sunObelisk' | 'neonRing' | 'compassBeacon' |
@@ -92,7 +92,8 @@ export type SceneryShape = 'seed' | 'flower' | 'rock' | 'crate' | 'mushroom' | '
   'mechanismPad' | 'mechanismKey' | 'mechanismSlab' | 'mechanismPool';
 export type Scenery = TargetForm & { id: string; shape: SceneryShape;
   main: number; accent: number; vehicle?: boolean };
-export type Spawn = { x: number; z: number; yaw: number; color: number; route?: Route; decorative?: boolean } &
+export type Spawn = { x: number; z: number; yaw: number; color: number; route?: Route; decorative?: boolean;
+  repeatedProp?: boolean } &
   ({ kind: Kind } | { kind: 'scenery'; scenery: Scenery });
 
 export type InteractionPoint = readonly [x: number, z: number];

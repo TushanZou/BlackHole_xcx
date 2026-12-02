@@ -1,10 +1,9 @@
 import { _decorator, AudioClip, AudioSource, Component, EffectAsset, EventKeyboard, EventMouse, EventTouch,
   Game, Input, KeyCode, ResolutionPolicy, Vec2, game, input, resources, sys, view } from 'cc';
 import { DEBUG } from 'cc/env';
-import { createSpawns } from './City';
 import { CityView } from './CityView';
-import { MAP_CHOICES, THEMES, mapScoreKey, themeSpawns } from './ThemeMaps';
-import { mapInteractions } from './MapInteractions';
+import { MAP_CHOICES, mapScoreKey } from './ThemeMaps';
+import { createMapWorld } from './MapPopulation';
 import { CITY_DESIGN_SIZE, DirectionControl, MOVE_VECTORS, movementStep } from './DirectionControl';
 import type { MoveDirection } from './DirectionControl';
 import { Overlay } from './Overlay';
@@ -120,9 +119,7 @@ export class CityGame extends Component {
   }
 
   private createMapView(effect: EffectAsset, id: string) {
-    const theme = THEMES.find(map => map.id === id);
-    const spawns = theme ? themeSpawns(theme) : createSpawns();
-    const world = World.fromLayout(spawns,theme?.milestones,mapInteractions(id,spawns));
+    const { world, theme } = createMapWorld(id);
     const city = new CityView(this.node, effect, world, theme);
     this.world.onCapture = undefined;
     this.world = world;
