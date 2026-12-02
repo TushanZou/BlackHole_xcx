@@ -1,4 +1,4 @@
-import type { World } from './World';
+import type { SceneryShape, World } from './World';
 
 export class PerformanceMonitor {
   private readonly intervals = new Float32Array(32768);
@@ -65,6 +65,16 @@ const STRESS_ROUTE = [
   [-12, 15], [-3, 13], [11, 12], [15, 20], [18, 29], [28, 24], [34, 14],
   [42, 17], [48, 11], [55, 14], [63, 18], [69, 25], [75, 18], [88, 15],
 ];
+const THEMED_STRESS = {
+  cyberpunk: {
+    route: [[-12,-24],[2,-32],[16,-36],[30,-46],[45,-47],[56,-56],[55,-31],[78,-37],[89,-24],[82,-12]],
+    targets: ['railGuideway','railTrain','headquarters'] as const,
+  },
+  farm: {
+    route: [[49,74],[61,66],[46,59],[52,42],[40,30],[55,13],[49,-2],[59,-19],[56,-28],[42,-43],[52,-54]],
+    targets: ['cow','tractor','millComplex'] as const,
+  },
+};
 
 export class CityStressTest {
   private readonly frames = new PerformanceMonitor();
@@ -72,13 +82,22 @@ export class CityStressTest {
   private waypoint = 1;
   private previousFrame: number | null = null;
   private mixedFrames = 0;
+  private tripleFrames = 0;
   private turns = 0;
+  private readonly route: readonly (readonly number[])[];
+  private readonly required: readonly SceneryShape[];
+  private readonly covered = new Set<SceneryShape>();
+  private readonly mapId: string;
   finished = false;
 
-  constructor(world: World, now: number) {
+  constructor(world: World, now: number, mapId = 'town') {
     this.initialTime = now;
+    this.mapId = mapId;
+    const profile = mapId === 'cyberpunk' || mapId === 'farm' ? THEMED_STRESS[mapId] : null;
+    this.route = profile?.route ?? STRESS_ROUTE;
+    this.required = profile?.targets ?? [];
     world.reset('maximum');
-    [world.x, world.z] = STRESS_ROUTE[0];
+    [world.x, world.z] = this.route[0];
   }
 
   get tier() { return this.frames.tier; }
@@ -86,14 +105,14 @@ export class CityStressTest {
   move(world: World, now: number, dt: number) {
     if (now - this.initialTime < STRESS_WARMUP_MS) return;
     world.start();
-    const [x, z] = STRESS_ROUTE[this.waypoint];
+    const [x, z] = this.route[this.waypoint];
     const dx = x - world.x;
     const dz = z - world.z;
     const distance = Math.hypot(dx, dz);
     const travel = 10 * Math.min(dt, .05);
     if (distance <= travel) {
       world.step(dt, dx, dz);
-      if (this.waypoint < STRESS_ROUTE.length - 1) {
+      if (this.waypoint < this.route.length - 1) {
         this.waypoint++;
         this.turns++;
       }
@@ -108,24 +127,37 @@ export class CityStressTest {
     this.previousFrame = now;
     if (previous !== null && previous - this.initialTime >= STRESS_WARMUP_MS) {
       this.frames.record((now - previous) / 1000, workMs, visible, world.activeFalls);
-      let vehicle = false;
-      let building = false;
+      let vehicle = false, building = false, livestock = false;
       for (const object of world.fallingTargets) {
         vehicle ||= object.vehicle;
-        building ||= object.form.mass >= 45;
+        building ||= !object.vehicle && object.form.mass >= 45;
+        if (object.spawn.kind === 'scenery') {
+          const {shape} = object.spawn.scenery;
+          livestock ||= shape === 'cow' || shape === 'chicken';
+          if (this.required.indexOf(shape) >= 0) this.covered.add(shape);
+        }
       }
       if (vehicle && building) this.mixedFrames++;
+      if (vehicle && building && livestock) this.tripleFrames++;
     }
     this.finished = now - this.initialTime >= STRESS_WARMUP_MS + STRESS_SAMPLE_MS;
   }
 
   summary(world: World, scenePixels: number) {
+    const stats = this.frames.summary();
+    const loadCovered = this.required.length ? this.required.every(shape => this.covered.has(shape)) &&
+      (this.mapId !== 'farm' || this.tripleFrames > 0) : this.mixedFrames > 0;
     return {
-      ...this.frames.summary(),
+      ...stats,
+      mapId: this.mapId,
+      loadCovered,
+      frameTargetMet: !!stats && stats.p95 <= 18 && stats.slowPercent < 1,
+      coverage: this.required.map(shape => this.covered.has(shape)),
       durationSeconds: STRESS_SAMPLE_MS / 1000,
       scenePixels,
       turns: this.turns,
       mixedFrames: this.mixedFrames,
+      tripleFrames: this.tripleFrames,
       swallowed: world.count,
     };
   }

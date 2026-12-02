@@ -1,13 +1,15 @@
-import type { Route, Scenery, SceneryShape, Spawn } from './World';
+import type { JourneyLeg, Route, Scenery, SceneryShape, Spawn } from './World';
 import { DISTRICT_PLANS } from './ThemeDistricts';
 import type { DistrictLayout, DistrictPlan } from './ThemeDistricts';
+import { FEATURE_HALF_LENGTH, FEATURE_HALF_WIDTH, MAP_FEATURES } from './MapFeatures';
+import { interactionLot } from './MapInteractions';
 
 type Point = readonly [number, number];
 type ScenerySpawn = Extract<Spawn, { kind: 'scenery' }>;
 type Prop = readonly [label: string, shape: SceneryShape, main: number, accent: number, vehicle?: boolean];
 type ThemeId = 'grassland' | 'forest' | 'desert' | 'cyberpunk' | 'pirate' | 'snow' | 'volcano' | 'farm' | 'space' | 'ruins';
 type ThemeTemplate = {
-  id: ThemeId; name: string; detail: string; ground: number; patch: number; terrain: number;
+  id: ThemeId; name: string; ground: number; patch: number; terrain: number;
   path: number; sky: number; accent: number; rows: readonly string[];
   paths: readonly (readonly Point[])[]; props: readonly Prop[];
 };
@@ -17,13 +19,15 @@ type Landform = {
   surface: 'stream' | 'reef' | 'glacier' | 'lava' | 'moonway' | 'ruins';
 };
 export type ThemeMap = Omit<ThemeTemplate, 'props'> & {
-  props: readonly Scenery[]; milestones: readonly Scenery[]; districts: readonly ThemeDistrict[]; landform?: Landform;
+  detail: string; props: readonly Scenery[]; milestones: readonly Scenery[];
+  districts: readonly ThemeDistrict[]; landform?: Landform;
+  signature: { x: number; z: number; form: Scenery };
 };
 export type MapChoice = { id: string; name: string; detail: string; accent: number };
 
 const TEMPLATES: ThemeTemplate[] = [
   {
-    id: 'grassland', name: '风吹草原', detail: '紫花草甸 · 谷地赛马场',
+    id: 'grassland', name: '风吹草原',
     ground: 0x8DA75E, patch: 0xA8BC70, terrain: 0x5B9F9C, path: 0xD0BA82, sky: 0xAEC69A, accent: 0xDDE69A,
     rows: ['aa~~aab','aab~aba','a~a~a*a','abasaab','aaab~aa','a*a~~ab','abaa~aa'],
     paths: [[[-100,12],[-44,9],[-14,9],[16,18],[56,12],[100,33]], [[-54,-88],[-38,-36],[-36,10],[-52,64],[-72,93]]],
@@ -35,7 +39,7 @@ const TEMPLATES: ThemeTemplate[] = [
     ],
   },
   {
-    id: 'forest', name: '深绿森林', detail: '药草湿地 · 树冠瞭望塔',
+    id: 'forest', name: '深绿森林',
     ground: 0x506C4B, patch: 0x67835A, terrain: 0x375F68, path: 0xAA8867, sky: 0x89A694, accent: 0xB5DC9E,
     rows: ['baabaa*','a~~~aba','a~aabaa','b~asbaa','a~aaaba','a~~abaa','ba~a*ab'],
     paths: [[[-92,-72],[-61,-40],[-27,-21],[-16,11],[24,27],[60,15],[96,45]], [[-20,-100],[-5,-60],[-15,-22],[-16,11],[-35,44],[0,95]]],
@@ -47,7 +51,7 @@ const TEMPLATES: ThemeTemplate[] = [
     ],
   },
   {
-    id: 'desert', name: '金砂沙漠', detail: '绿洲商队 · 白盐湖与岩门神庙',
+    id: 'desert', name: '金砂沙漠',
     ground: 0xD0A66D, patch: 0xDDB984, terrain: 0x559D91, path: 0xE9CC9C, sky: 0xD9BE89, accent: 0xFFE1A0,
     rows: ['aaaab*a','abaaaab','aa~aabb','a~~sbaa','ab~~aaa','bbaaa~~','a*aabb~'],
     paths: [
@@ -64,7 +68,7 @@ const TEMPLATES: ThemeTemplate[] = [
     ],
   },
   {
-    id: 'cyberpunk', name: '霓虹城', detail: '五条磁轨 · 天穹总部塔',
+    id: 'cyberpunk', name: '霓虹城',
     ground: 0x292634, patch: 0x3E405E, terrain: 0x243750, path: 0x514B56, sky: 0x44394F, accent: 0x8EEDEB,
     rows: ['abbaba*','abaabbb','babaabb','bbbsabb','~abbaba','a*bbaba','bba~abb'],
     paths: [[[-100,9],[100,9]], [[-42,-100],[-42,100]], [[14,-100],[14,100]], [[-100,-42],[100,-42]], [[-100,44],[100,44]]],
@@ -76,7 +80,7 @@ const TEMPLATES: ThemeTemplate[] = [
     ],
   },
   {
-    id: 'pirate', name: '海盗湾', detail: '沉船海峡 · 群岛总船坞',
+    id: 'pirate', name: '海盗湾',
     ground: 0x5EA6A0, patch: 0xD9C189, terrain: 0x46868D, path: 0xAD865E, sky: 0x8BC7C0, accent: 0xF0CD89,
     rows: ['aa~baa*','aba~aba','aa~a~aa','aabsaba','a~ab~ab','baab~aa','a*~aaba'],
     paths: [[[-100,11],[-42,11],[-10,11],[16,-8],[48,-8],[75,18],[98,18]], [[-55,-95],[-55,-37],[-42,-12],[-42,45],[-54,69],[-54,100]], [[57,-100],[57,10],[77,53],[77,100]]],
@@ -88,7 +92,7 @@ const TEMPLATES: ThemeTemplate[] = [
     ],
   },
   {
-    id: 'snow', name: '极光雪原', detail: '冻河索道 · 极夜观星站',
+    id: 'snow', name: '极光雪原',
     ground: 0xB8CFD9, patch: 0xE0E9E5, terrain: 0x77AABF, path: 0xB0B9C0, sky: 0xA7BFCF, accent: 0xDAF4F6,
     rows: ['aba~a*b','baa~~aa','abaaa~a','~basbab','aaabaa~','a*aa~ab','baa~aab'],
     paths: [[[-98,6],[-48,14],[-11,8],[21,-12],[63,-2],[100,12]], [[-65,91],[-46,56],[-11,8],[-22,-28],[-9,-56],[33,-100]]],
@@ -100,7 +104,7 @@ const TEMPLATES: ThemeTemplate[] = [
     ],
   },
   {
-    id: 'volcano', name: '熔岩火山', detail: '黑曜石工坊 · 深岩地热站',
+    id: 'volcano', name: '熔岩火山',
     ground: 0x514944, patch: 0x685551, terrain: 0xE87848, path: 0x80635C, sky: 0x856359, accent: 0xFFC385,
     rows: ['ba~a*a~','a~b~baa','aabaaa~','~~asbaa','baba~~a','a*a~aba','baa~aab'],
     paths: [[[-100,-16],[-66,-10],[-40,-6],[-11,9],[24,14],[57,37],[99,22]], [[-54,93],[-52,62],[-40,41],[-11,9],[7,-28],[52,-64],[94,-79]]],
@@ -112,7 +116,7 @@ const TEMPLATES: ThemeTemplate[] = [
     ],
   },
   {
-    id: 'farm', name: '丰收农场', detail: '果园与牧场 · 合作社粮库',
+    id: 'farm', name: '丰收农场',
     ground: 0x9AA665, patch: 0xA58660, terrain: 0x589F9B, path: 0xDCC393, sky: 0xB9C994, accent: 0xF6DA89,
     rows: ['abaa~ba','abababa','aab*aba','aabsbaa','bbaaaba','ab~baa~','aa~a*b~'],
     paths: [
@@ -129,7 +133,7 @@ const TEMPLATES: ThemeTemplate[] = [
     ],
   },
   {
-    id: 'space', name: '月面基地', detail: '月面工程 · 生态穹顶城',
+    id: 'space', name: '月面基地',
     ground: 0x6F7788, patch: 0x888F9D, terrain: 0x514F68, path: 0x9BA5AE, sky: 0x62677D, accent: 0xADE4F4,
     rows: ['~ab~a*b','babaaba','a~aba~a','abbsbaa','baa~~ab','a*abbaa','ba~aaba'],
     paths: [[[-100,11],[-49,11],[-49,-18],[-12,-18],[-12,11],[55,11],[55,43],[99,43]], [[15,-100],[15,-54],[42,-54],[42,68],[68,68],[68,100]]],
@@ -141,7 +145,7 @@ const TEMPLATES: ThemeTemplate[] = [
     ],
   },
   {
-    id: 'ruins', name: '古代遗迹', detail: '壁画石街 · 古城大剧场',
+    id: 'ruins', name: '古代遗迹',
     ground: 0x7F8B66, patch: 0xA39F80, terrain: 0x658F87, path: 0xC1B694, sky: 0xA7B29B, accent: 0xDCCCA1,
     rows: ['aa*abaa','bbaaa~b','aba~baa','abasaab','~~ababa','aaba~ab','baa*aab'],
     paths: [[[-100,-14],[-72,-14],[-72,11],[-10,11],[14,32],[44,32],[44,60],[97,60]], [[-37,99],[-37,54],[-10,11],[-10,-33],[17,-58],[55,-58],[55,-99]]],
@@ -206,12 +210,42 @@ const LANDMARK_SIZES: Partial<Record<SceneryShape, readonly [number,number,numbe
   amphitheater: [19,350,13.3,11.3,7.5,.92],
 };
 
+const SIGNATURES: Record<ThemeId, readonly [string,SceneryShape,number,number,number,number,number,number,number,number]> = {
+  // Name, shape, plot, facade, trim, minimum diameter, width, depth and height.
+  grassland: ['千帆风门','windGate',2,3,0x8A7460,0xF5E1A9,17.8,12.8,9.4,14.3],
+  forest: ['树海藏书楼','canopyLibrary',4,3,0x6D6654,0xD5B37E,17.7,12.9,11.0,15.6],
+  desert: ['金顶太阳方碑','sunObelisk',4,2,0xBC774A,0xFFDF83,17.8,10.0,10.0,19.2],
+  cyberpunk: ['绯光环塔','neonRing',2,3,0x373856,0xFC75C6,19.5,12.8,9.4,20.2],
+  pirate: ['罗盘灯塔','compassBeacon',3,4,0xAF6255,0xF8E1AC,18.9,10.6,10.6,17.5],
+  snow: ['蓝晶主峰馆','glacierSpire',2,4,0x6CAACD,0xDBF5F1,18.4,12.0,10.8,18.3],
+  volcano: ['熔冠铸造炉','calderaForge',4,3,0x5A4A53,0xFFAE67,19.3,12.1,10.8,17.4],
+  farm: ['红帆大风车','harvestMill',4,3,0xAD6654,0xF7DCAB,18.3,12.4,10.7,16.0],
+  space: ['深空巨型天线','deepSpaceDish',4,3,0x677F9F,0xC9EEF2,19.8,13.6,11.9,15.7],
+  ruins: ['三重凯旋门','tripleArch',2,4,0xB19274,0xE3C598,18.1,13.2,9.5,14.2],
+};
+
 export const THEME_CELL = 28;
 export const FARM_CREEK: readonly Point[] = [[-38,-100],[-43,-75],[-41,-56],[-47,-36],[-39,-17],
   [-40,4],[-45,24],[-43,46],[-34,63],[-30,83],[-28,100]];
 export const FARM_CREEK_WIDTH = 4.3;
+export const FARM_YARDS = {
+  orchard: [-56,-56], market: [28,28], depot: [56,-28],
+} as const;
+export const FARM_DELIVERY_ROUTE: readonly Point[] = [
+  [-50,-51],[-50,-61],[-47.6,-64.91],[-42,-65.5],[-34.5,-66.3],[-28,-64],
+  [-23,-51],[-18,-32],[-17,-11],[-11,11],[2,22],[14,25],[28,28],
+  [41,28],[46,18],[46,-4],[46,-17],[51,-21],[66,-21],
+];
+export const FARM_DELIVERY_WIDTH = 4.5;
+export const FARM_DELIVERY_DEPARTURES = [24,91] as const;
 const FARM_BRIDGE: Scenery = { id: 'farm-creek-bridge', label: '水渠木桥', shape: 'farmBridge',
   main: 0x8D694D, accent: 0xDBB77D, diameter: 8.6, mass: 61, width: 3.8, length: 7.35, height: 1.42, duration: .63 };
+const FARM_TRUCK: Scenery = { id: 'farm-grain-truck', label: '运粮卡车', shape: 'grainTruck',
+  main: 0xA8895D, accent: 0xEAC779, diameter: 6.9, mass: 32, width: 2.18, length: 5.12, height: 2.86, duration: .54, vehicle: true };
+const FARM_RAMP: Scenery = { id: 'farm-loading-ramp', label: '装卸坡道', shape: 'loadingRamp',
+  main: 0x7C8786, accent: 0xCFB577, diameter: 5.4, mass: 27, width: 3.05, length: 3.85, height: .84, duration: .45 };
+const FARM_FEED: Scenery = { id: 'farm-feed-stack', label: '成叠粮袋', shape: 'feedStack',
+  main: 0xC19E75, accent: 0xE3C393, diameter: 2.9, mass: 7, width: 1.48, length: 1.25, height: 1.06, duration: .32 };
 export const FARM_STREET_PAINT = [
   [0x7E9A56,0xDB9C69], [0xB59056,0xF2D38B], [0xB47865,0xEAC69F], [0x6B9681,0xC6D9A3],
   [0x9E8056,0xDCC494], [0x9B8865,0xD8B581], [0x7A8D9B,0xD7B371], [0xAF8068,0xE9B977],
@@ -244,6 +278,7 @@ function pathSegments(path: readonly Point[]) {
 }
 
 const FARM_CREEK_SEGMENTS = pathSegments(FARM_CREEK);
+const FARM_DELIVERY_SEGMENTS = pathSegments(FARM_DELIVERY_ROUTE);
 export const DESERT_CANYON: readonly Point[] = [[-20,-100],[-12,-79],[0,-64],[14,-50],[30,-45],[54,-34],[75,-17],[99,-16]];
 export const DESERT_GORGE_WIDTH = 7.2;
 const CANYON_SEGMENTS = pathSegments(DESERT_CANYON);
@@ -382,6 +417,81 @@ function farmSpawns(theme: ThemeMap): ScenerySpawn[] {
     const route = { x, z, yaw, length: 13, speed: 1.4, offset: 4 };
     spawns.push({ kind: 'scenery', scenery: harvester, x, z, yaw, color: 0, route });
   }
+  const put = (scenery: Scenery,x: number,z: number,yaw = 0) =>
+    spawns.push({ kind: 'scenery', scenery, x, z, yaw, color: 0 });
+  const [apples, baskets, benches, trees, farmStand, greenhouse, sorting] = theme.districts[0].props;
+  for (const [row,z] of [-66.5,-61.8,-57,-52.6,-48.3].entries()) {
+    for (const [column,x] of [-67,-63,-59,-55].entries()) {
+      if (row === 0 && column >= 2) continue;
+      put(trees,x,z);
+      for (const offset of [-.49,.48]) put(apples,x+1.24,z+offset);
+      if ((column+row)%2 === 0) put(baskets,x-1.32,z+1.3);
+    }
+  }
+  put(sorting,-57.3,-66.1);
+  put(greenhouse,-65.5,-44.6);
+  put(farmStand,-49,-45.5,Math.PI);
+  for (const x of [-59,-55,-53]) put(benches,x,-45.1,Math.PI);
+
+  const [jars, flowers, signs, delivery, stall, bakery, hall] = theme.districts[7].props;
+  for (const [index,x] of [18,23,28,33].entries()) {
+    put(stall,x,20.4);
+    put(jars,x-1.1,23.17);
+    put(flowers,x+1.1,23.15);
+    put(signs,x+.95,17.8,Math.PI);
+    if (index%2 === 0) put(jars,x,24);
+  }
+  for (const x of [18,38.5]) {
+    put(stall,x,34.3,Math.PI);
+    put(jars,x-.93,31.65);
+    put(flowers,x+1.05,31.65);
+    put(signs,x,37.45,Math.PI);
+  }
+  put(hall,28,38.4,Math.PI);
+  put(bakery,38.25,18);
+  put(delivery,18.45,38.3,Math.PI/2);
+
+  const [labels, crates, milk, carts, packing, cold, mill] = theme.districts[6].props;
+  put(mill,56,-34.2);
+  put(packing,46.3,-34.6);
+  put(cold,66.25,-34.4);
+  for (const x of [48.7,63.9]) put(FARM_RAMP,x,-28.9);
+  for (const x of [50.8,54.2,57.5,60.9]) {
+    put(FARM_FEED,x,-26.85);
+    put(labels,x-.41,-25.35);
+    put(crates,x+.4,-28);
+  }
+  for (const x of [45.6,48.3,51.2]) {
+    put(crates,x,-16.4);
+    put(milk,x-.4,-15.4);
+  }
+  put(carts,47.7,-26.2,Math.PI/2);
+  put(carts,66.9,-26.2,Math.PI/2);
+  for (const x of [56.8,62.7]) put(FARM_TRUCK,x,-16.1,Math.PI/2);
+
+  // A ring of small cargo around the windmill gives the landmark an early-game route.
+  for (const x of [19.6,36.4]) {
+    for (const z of [-7,-3.9,3.7,6.7]) {
+      put(FARM_FEED,x,z);
+      put(apples,x+(x<28 ? -.92 : .91),z+.72);
+    }
+  }
+  put(delivery,29.3,9.1,Math.PI/2);
+
+  const legs: JourneyLeg[] = FARM_DELIVERY_SEGMENTS.map(leg => ({
+    x: leg.from[0], z: leg.from[1], dx: leg.dx, dz: leg.dz,
+    length: leg.length, yaw: Math.atan2(leg.dx,leg.dz),
+  }));
+  const { x, z, yaw } = legs[0];
+  const length = legs.reduce((total,leg) => total+leg.length,0);
+  for (const [index, departure] of FARM_DELIVERY_DEPARTURES.entries()) {
+    for (let truck=0; truck<3; truck++) {
+      const route = { x, z, yaw, length, speed: 5.7, offset: 0,
+        journey: { startsAt: departure+truck*1.45, legs,
+          announcement: truck === 0 ? '运粮车队已从果园出发' : undefined } };
+      spawns.push({ kind: 'scenery', scenery: FARM_TRUCK, x, z, yaw, color: index, route });
+    }
+  }
   return spawns;
 }
 
@@ -416,12 +526,21 @@ export const THEMES: ThemeMap[] = TEMPLATES.map(template => {
     milestones.sort((a,b) => a.diameter-b.diameter);
   }
   if (template.id === 'desert') props.push(DESERT_BRIDGE);
-  if (template.id === 'farm') props.push(FARM_BRIDGE);
+  if (template.id === 'farm') props.push(FARM_BRIDGE,FARM_TRUCK,FARM_RAMP,FARM_FEED);
   milestones.push(...props.filter(form => LANDMARK_SIZES[form.shape]));
-  return { ...template, milestones, districts, props, landform: LANDFORMS[template.id] };
+  const [label,shape,col,row,main,accent,diameter,width,length,height] = SIGNATURES[template.id];
+  const form: Scenery = { id: template.id+'-signature', label, shape, main, accent, diameter, width, length,
+    height, mass: 350, duration: 1.02 };
+  const signature = { x: (col-3)*THEME_CELL, z: (row-3)*THEME_CELL, form };
+  props.push(form);
+  props.push(...MAP_FEATURES[template.id].forms);
+  milestones.push(form);
+  milestones.sort((a,b) => a.diameter-b.diameter);
+  return { ...template, detail: MAP_FEATURES[template.id].name+' · '+label,
+    milestones, districts, props, signature, landform: LANDFORMS[template.id] };
 });
 export const MAP_CHOICES: readonly MapChoice[] = [
-  { id: 'town', name: '老城区', detail: '住宅街区 · 镇政府', accent: 0xB8D0A4 },
+  { id: 'town', name: '老城区', detail: MAP_FEATURES.town.name+' · 琥珀钟楼', accent: 0xB8D0A4 },
   ...THEMES,
 ];
 
@@ -505,21 +624,31 @@ export function themeSpawns(theme: ThemeMap): Spawn[] {
   }
   if (desert) authored.push(...desertSpawns(theme));
   if (farm) authored.push(...farmSpawns(theme));
+  const { signature } = theme;
+  authored.push({ kind: 'scenery', scenery: signature.form, x: signature.x, z: signature.z, yaw: 0, color: 0 });
   spawns.push(...authored);
   const authoredFootprints = authored.filter(spawn =>
-    spawn.scenery.shape !== 'railTrain' && spawn.scenery.shape !== 'railGuideway')
+    !spawn.route?.journey && spawn.scenery.shape !== 'railTrain' && spawn.scenery.shape !== 'railGuideway')
     .map(spawn => {
       const form = spawn.scenery;
       const cos = Math.cos(spawn.yaw), sin = Math.sin(spawn.yaw), sweep = spawn.route?.length ?? 0;
+      const padding = form === signature.form ? 2.5 : .16;
       return [spawn.x+sin*sweep*.5,spawn.z+cos*sweep*.5,
-        (form.width*Math.abs(cos)+(form.length+sweep)*Math.abs(sin))*.5+.16,
-        (form.width*Math.abs(sin)+(form.length+sweep)*Math.abs(cos))*.5+.16] as const;
+        (form.width*Math.abs(cos)+(form.length+sweep)*Math.abs(sin))*.5+padding,
+        (form.width*Math.abs(sin)+(form.length+sweep)*Math.abs(cos))*.5+padding] as const;
     });
+  const feature = MAP_FEATURES[theme.id];
+  spawns.push(...feature.spawns);
+  authoredFootprints.push([feature.x,feature.z,FEATURE_HALF_WIDTH,FEATURE_HALF_LENGTH]);
+  const [interactionX,interactionZ,interactionWidth,interactionLength] = interactionLot(theme.id);
+  authoredFootprints.push([interactionX,interactionZ,interactionWidth,interactionLength]);
   for (const [row, cells] of theme.rows.entries()) {
     for (let col = 0; col < cells.length; col++) {
       const cell = cells[col];
       if (cell === '~') continue;
       const x = (col-3)*THEME_CELL, z = (row-3)*THEME_CELL, start = cell === 's';
+      if (farm && [FARM_YARDS.orchard,FARM_YARDS.market,FARM_YARDS.depot]
+        .some(([yardX,yardZ]) => x === yardX && z === yardZ)) continue;
       const district = districtAt(theme, col, row);
       const districtTint = theme.districts.indexOf(district)+1;
       const anchor = district.col === col && district.row === row;
@@ -552,6 +681,16 @@ export function themeSpawns(theme: ThemeMap): Spawn[] {
             const sideMargin = hw*Math.abs(line.dz)+hl*Math.abs(line.dx);
             if (along > -alongMargin && along < line.length+alongMargin &&
                 Math.abs(side) < corridorWidth/2 + sideMargin) return false;
+        }
+        if (farm) {
+          for (const line of FARM_DELIVERY_SEGMENTS) {
+            const px = x+centerX-line.from[0], pz = z+centerZ-line.from[1];
+            const along = px*line.dx+pz*line.dz, side = px*line.dz-pz*line.dx;
+            const alongMargin = hw*Math.abs(line.dx)+hl*Math.abs(line.dz);
+            const sideMargin = hw*Math.abs(line.dz)+hl*Math.abs(line.dx);
+            if (along > -alongMargin && along < line.length+alongMargin &&
+                Math.abs(side) < FARM_DELIVERY_WIDTH/2 + sideMargin) return false;
+          }
         }
         bounds.push([centerX,centerZ,hw,hl]);
         let tint = 0;

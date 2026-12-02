@@ -1,9 +1,11 @@
 import { Geometry } from './City';
 import { CYBER_CANAL, CYBER_RAIL_LINES, CYBER_STREET_PAINT, DESERT_CANYON,
   DESERT_GORGE_WIDTH, DESERT_STREET_PAINT, FARM_CREEK, FARM_CREEK_WIDTH, FARM_STREET_PAINT,
-  RAIL_DECK, THEME_CELL, THEMES, districtAt } from './ThemeMaps';
+  FARM_DELIVERY_ROUTE, FARM_DELIVERY_WIDTH, FARM_YARDS, RAIL_DECK, THEME_CELL, THEMES, districtAt } from './ThemeMaps';
 import type { ThemeMap } from './ThemeMaps';
 import type { Scenery } from './World';
+import { paintMapFeature } from './MapFeatures';
+import { paintInteractionLot } from './MapInteractions';
 
 type Point = readonly [number, number];
 
@@ -27,6 +29,44 @@ function patch(g: Geometry, x: number, z: number, y: number, width: number, leng
     points.push(x+Math.cos(angle)*width*edge, y, z-Math.sin(angle)*length*edge);
   }
   g.face(points, color);
+}
+
+function farmYardGround(g: Geometry, x: number, z: number) {
+  if (x === FARM_YARDS.orchard[0] && z === FARM_YARDS.orchard[1]) {
+    g.plane(x,.003,z,27.8,27.8,0x9EAE73);
+    for (const dx of [-11,-7,-3,1]) {
+      g.plane(x+dx,.005,z-1.7,2.49,23.0,0x76925C);
+      g.plane(x+dx-.98,.0052,z-1.7,.12,23.0,0xB4BB86);
+    }
+    g.plane(x-1.85,.007,z+9.8,24.3,3.15,0xCCB58A);
+    g.plane(x+6,.0073,z+2.4,4.29,23.0,0xB8A37E);
+    return true;
+  }
+  if (x === FARM_YARDS.market[0] && z === FARM_YARDS.market[1]) {
+    g.plane(x,.003,z,27.8,27.8,0xCA9B78);
+    g.plane(x,.005,z,26.5,24.8,0xE3BD96);
+    for (const dz of [-11,-7,6.4,10.5]) g.plane(x,.006,z+dz,24.8,.18,0xB17E64);
+    for (const dx of [-10,-5,0,5,10]) {
+      g.plane(x+dx,.0063,z-8.1,.17,5.1,0xBC8C6D);
+      g.plane(x+dx,.0063,z+8.5,.17,5.1,0xBC8C6D);
+    }
+    g.plane(x,.009,z,25.6,7.6,0xEBD0A7);
+    return true;
+  }
+  if (x === FARM_YARDS.depot[0] && z === FARM_YARDS.depot[1]) {
+    g.plane(x,.003,z,27.8,27.8,0x9DAFA7);
+    g.plane(x,.005,z+1.1,25.7,24.4,0x758989);
+    g.plane(x,.006,z-4,25.3,6.2,0x8F9C91);
+    for (const dx of [-10.2,-5.4,-.6,4.2,9]) {
+      g.plane(x+dx,.007,z+9.1,.17,6.0,0xDDC68F);
+      g.plane(x+dx+2.2,.007,z+6.1,4.57,.16,0xDDC68F);
+    }
+    for (const dx of [-9,0,9]) {
+      for (const mark of [-1,0,1]) g.plane(x+dx+mark*.48,.008,z-1.46,.25,1.16,0xE1B66E);
+    }
+    return true;
+  }
+  return false;
 }
 
 export function themeGround(theme: ThemeMap) {
@@ -63,6 +103,7 @@ export function themeGround(theme: ThemeMap) {
         }
         continue;
       }
+      if (farm && farmYardGround(g,x,z)) continue;
       const { layout, floor, main, accent, col: centerCol, row: centerRow } = districtAt(theme,col,row);
       const hub = col === centerCol && row === centerRow;
       const pavingTrim = cyber || theme.landform ? blendColor(floor,accent,.57) : theme.path;
@@ -336,6 +377,18 @@ export function themeGround(theme: ThemeMap) {
     }
   }
   if (farm) {
+    for (let i=1; i<FARM_DELIVERY_ROUTE.length; i++) {
+      const a = FARM_DELIVERY_ROUTE[i-1], b = FARM_DELIVERY_ROUTE[i];
+      ribbon(g,a,b,.011,FARM_DELIVERY_WIDTH+.84,0xAC9270);
+      ribbon(g,a,b,.0113,FARM_DELIVERY_WIDTH,0xD3B88B);
+      g.disk(a[0],.0111,a[1],(FARM_DELIVERY_WIDTH+.84)/2,0xAC9270,12);
+      g.disk(a[0],.0114,a[1],FARM_DELIVERY_WIDTH/2,0xD3B88B,12);
+      const length = Math.hypot(b[0]-a[0],b[1]-a[1]), dx = (b[0]-a[0])/length, dz = (b[1]-a[1])/length;
+      for (let s=1.15; s<length-1; s+=4.2) {
+        const x = a[0]+dx*s, z = a[1]+dz*s;
+        ribbon(g,[x-dx*.37,z-dz*.37],[x+dx*.37,z+dz*.37],.0117,.17,0xF0D6A6);
+      }
+    }
     const creekLayers = [[FARM_CREEK_WIDTH+2.9,.0125,0xC2BD94],
       [FARM_CREEK_WIDTH+1.0,.0127,0x84BAA9],[FARM_CREEK_WIDTH,.013,0x569E9B]] as const;
     for (const [width,y,color] of creekLayers) {
@@ -389,6 +442,16 @@ export function themeGround(theme: ThemeMap) {
       }
     }
   }
+  const { x, z, form } = theme.signature;
+  const radius = Math.hypot(form.width,form.length)*.5+1.8;
+  g.disk(x,.0144,z,radius,blendColor(theme.ground,form.accent,.36),28);
+  g.disk(x,.0151,z,radius-.43,form.accent,28);
+  g.disk(x,.0157,z,radius-.68,blendColor(form.main,form.accent,.26),28);
+  for (const dx of [-radius*.68,radius*.68]) {
+    g.plane(x+dx,.0165,z,.19,radius*1.03,form.accent);
+  }
+  paintMapFeature(g,theme.id);
+  paintInteractionLot(g,theme.id);
   return g.data;
 }
 
@@ -418,6 +481,19 @@ export function sceneryGeometry(form: Scenery, tint = 0) {
     g.cylinder(x*width,y*height,z*length,base*span,top*span,h*height,color,sides);
   const roof = (y: number,w: number,h: number,l: number,color = accent) =>
     g.gableRoof(0,y*height,0,w*width,h*height,l*length,color);
+  const sheet = (points: readonly (readonly number[])[], color: number) => {
+    const scaled = points.map(([x,y,z]) => [x*width,y*height,z*length]);
+    g.face(([] as number[]).concat(...scaled),color);
+    g.face(([] as number[]).concat(...scaled.reverse()),color);
+  };
+  const ring = (y: number, z: number, rx: number, ry: number, band: number, color: number) => {
+    for (let i=0; i<20; i++) {
+      const a = i*Math.PI/10, end = (i+1)*Math.PI/10;
+      const point = (angle: number, inset: number) =>
+        [Math.cos(angle)*(rx-inset),y+Math.sin(angle)*(ry-inset),z];
+      sheet([point(a,0),point(end,0),point(end,band),point(a,band)],color);
+    }
+  };
 
   switch (form.shape) {
   case 'seed':
@@ -1509,6 +1585,258 @@ export function sceneryGeometry(form: Scenery, tint = 0) {
     b(0,.1,.021,.28,.071,.33,0xBEA485);
     break;
   }
+  case 'windGate':
+    b(0,0,0,1,.08,.99,0xA59570);
+    for (const x of [-.36,.36]) {
+      b(x,.08,0,.185,.67,.57,main);
+      b(x,.70,0,.215,.078,.64,accent);
+      b(x,.12,.296,.09,.45,.031,0xAC8269);
+    }
+    b(0,.64,0,.88,.091,.23,0x976F51);
+    for (const [i,x] of [-.33,0,.33].entries()) {
+      b(x,.71,-.081,.038,.26,.07,wood);
+      sheet([[x-.11,.77,.15],[x+.11,.77,.15],[x+.075,.99,-.03],[x-.035,.93,-.03]],
+        i === 1 ? 0xE4A376 : accent);
+    }
+    break;
+  case 'canopyLibrary':
+    b(0,0,0,.95,.08,.98,0x69745B);
+    for (const x of [-.33,.33]) {
+      for (const z of [-.39,.28]) c(x,.08,z,.082,.058,.68,0x765848,8);
+      b(x,.12,-.09,.31,.33,.73,main);
+    }
+    b(0,.48,0,.98,.07,.87,accent);
+    b(0,.55,-.01,.83,.22,.77,0x97B294,3);
+    for (const x of [-.38,-.19,0,.19,.38]) b(x,.55,.389,.036,.22,.046,main);
+    c(0,.77,-.01,.49,.465,.08,0x5E7F70,12);
+    c(0,.85,-.01,.465,.115,.15,0x82A17B,12);
+    b(0,.11,.23,.24,.13,.53,accent);
+    break;
+  case 'sunObelisk':
+    b(0,0,0,1,.061,1,0xAC714D);
+    b(0,.061,0,.87,.067,.87,0xD9A064);
+    b(0,.128,0,.61,.073,.57,accent);
+    c(0,.201,-.035,.235,.155,.582,main,4);
+    c(0,.783,-.035,.157,.157,.057,0xC18D4F,4);
+    c(0,.84,-.035,.161,.028,.159,accent,4);
+    for (const x of [-.35,.35]) {
+      b(x,.128,.23,.13,.29,.14,main);
+      b(x,.411,.23,.14,.075,.15,accent);
+    }
+    b(0,.215,.142,.067,.49,.049,accent);
+    break;
+  case 'neonRing':
+    b(0,0,0,1,.09,1,0x22263E);
+    b(0,.09,0,.89,.087,.81,0x51527A,3);
+    for (const x of [-.327,.327]) {
+      b(x,.177,-.055,.182,.55,.54,main);
+      b(x,.225,.222,.038,.49,.052,accent);
+      b(x,.72,-.051,.22,.066,.56,0x55D9DC);
+    }
+    ring(.66,.24,.405,.33,.054,accent);
+    ring(.66,.285,.31,.255,.022,0xF5B6E1);
+    b(0,.45,-.15,.18,.235,.29,0x72C9DB,3);
+    b(0,.175,.383,.35,.058,.073,0xEA96D0);
+    break;
+  case 'compassBeacon':
+    c(0,0,0,.49,.49,.091,0xA88A68,12);
+    c(0,.091,0,.29,.214,.205,main,10);
+    c(0,.296,0,.214,.204,.095,0xF0E1C1,10);
+    c(0,.391,0,.204,.185,.192,main,10);
+    c(0,.583,0,.185,.18,.104,0xF0E1C1,10);
+    c(0,.687,0,.275,.275,.041,0x526F70,12);
+    c(0,.728,0,.175,.175,.115,0xE9C783,10);
+    c(0,.843,0,.249,.063,.142,0x4F7A7B,10);
+    for (const x of [-.37,.37]) b(x,.094,0,.17,.048,.10,accent);
+    b(0,.093,.395,.10,.049,.17,accent);
+    b(0,.12,.265,.152,.19,.042,0x634F48);
+    break;
+  case 'glacierSpire':
+    b(0,0,0,.99,.089,.98,0x749CB1);
+    b(0,.089,-.008,.89,.19,.88,0x9FC7D9,3);
+    c(-.08,.279,-.04,.35,.23,.408,main,6);
+    c(-.08,.687,-.04,.23,.018,.308,accent,6);
+    c(.27,.184,.14,.17,.12,.34,0xAFD7E5,5);
+    c(.27,.524,.14,.12,.019,.201,accent,5);
+    c(-.35,.184,.24,.13,.085,.23,0x80B8D4,5);
+    c(-.35,.414,.24,.085,.015,.112,accent,5);
+    b(0,.10,.445,.20,.165,.05,0x537C95,3);
+    break;
+  case 'calderaForge':
+    c(0,0,0,.49,.47,.12,0x6D5250,10);
+    b(0,.119,0,.93,.16,.93,main);
+    c(0,.28,0,.42,.34,.245,main,10);
+    c(0,.525,0,.35,.30,.09,accent,10);
+    c(0,.615,0,.30,.243,.213,0x4F4046,10);
+    c(0,.828,0,.27,.28,.073,accent,10);
+    c(0,.901,0,.242,.233,.052,0x403740,10);
+    for (const [x,z] of [[-.34,-.27],[.34,-.27],[-.34,.27],[.34,.27]]) {
+      b(x,.18,z,.13,.441,.13,0x73605E);
+      b(x,.616,z,.15,.075,.15,main);
+    }
+    b(0,.122,.47,.31,.119,.049,accent);
+    break;
+  case 'harvestMill': {
+    b(0,0,0,.98,.07,.98,0xA48A62);
+    c(0,.07,.03,.31,.237,.604,main,10);
+    c(0,.674,.03,.272,.049,.303,0x864F44,10);
+    b(0,.09,.357,.16,.225,.057,wood);
+    b(0,.55,.35,.22,.074,.191,0x755648);
+    for (let i=0; i<4; i++) {
+      const a = i*Math.PI/2+.52;
+      const point = (reach: number, edge: number) =>
+        [Math.cos(a)*reach-Math.sin(a)*edge,.59+(Math.sin(a)*reach+Math.cos(a)*edge)*.83,.435];
+      sheet([point(.035,-.024),point(.452,-.038),point(.433,.118),point(.09,.052)],i%2 ? accent : 0xE48866);
+    }
+    break;
+  }
+  case 'deepSpaceDish':
+    b(0,0,0,1,.076,.99,0x6D7A91);
+    for (const x of [-.345,.345]) {
+      b(x,.076,.126,.194,.22,.63,main,3);
+      b(x,.296,.126,.204,.051,.65,accent);
+    }
+    c(0,.076,-.075,.17,.108,.40,main,10);
+    for (let i=0; i<16; i++) {
+      const a = i*Math.PI/8, end = (i+1)*Math.PI/8;
+      const point = (angle: number, radius: number) => {
+        const near = Math.sin(angle)*radius;
+        return [Math.cos(angle)*radius,.49+radius*radius*1.14-near*.45,-.074+near*.79];
+      };
+      sheet([point(a,.18),point(a,.32),point(end,.32),point(end,.18)],0x899EBA);
+      sheet([point(a,.32),point(a,.469),point(end,.469),point(end,.32)],accent);
+    }
+    c(0,.47,-.075,.16,.12,.11,0x8299AC,10);
+    b(0,.54,-.074,.084,.34,.079,main);
+    b(0,.87,-.074,.153,.12,.141,0xF5DC97);
+    break;
+  case 'tripleArch':
+    b(0,0,0,1,.11,.98,0xA18E78);
+    for (const x of [-.435,-.149,.149,.435]) {
+      b(x,.11,0,.123,.57,.70,main);
+      b(x,.11,0,.144,.055,.75,accent);
+      b(x,.651,0,.145,.059,.74,accent);
+    }
+    for (const x of [-.294,0,.294]) {
+      const top = x === 0 ? .87 : .716;
+      b(x,.622,0,.16,.112,.56,main);
+      b(x,top-.075,0,.295,.077,.73,main);
+      b(x,top,0,.311,.057,.78,accent);
+      b(x,top-.063,.373,.096,.045,.035,0x77918A);
+    }
+    for (const x of [-.125,.125]) b(x,.695,0,.076,.115,.68,main);
+    b(0,.926,0,.17,.071,.45,main);
+    break;
+  case 'grainTruck':
+    b(0,.17,0,.79,.22,.95,0x536061);
+    for (const x of [-.39,.39]) for (const z of [-.31,.31]) {
+      b(x,0,z,.19,.31,.244,0x4F534B);
+      b(x,.093,z,.20,.113,.108,0x8E9180);
+    }
+    b(0,.33,.25,.97,.55,.46,main,2);
+    b(0,.61,.484,.72,.162,.031,0x7C9FA6,3);
+    b(0,.879,.235,.92,.076,.43,accent);
+    b(0,.37,-.241,.95,.205,.495,main);
+    for (const x of [-.425,.425]) {
+      b(x,.507,-.23,.097,.172,.51,accent);
+      b(x,.618,-.23,.08,.047,.49,main);
+    }
+    b(0,.56,-.245,.72,.21,.42,0xCBA975);
+    for (const z of [-.37,-.229,-.085]) b(0,.731,z,.66,.093,.115,0xF3D1A0);
+    b(0,.234,.483,.89,.074,.032,0xDDD3B7);
+    break;
+  case 'loadingRamp': {
+    const x = width*.49, z = length*.48, y = height*.89;
+    g.face([-x,.04*height,z,x,.04*height,z,x,y,-z,-x,y,-z],main);
+    g.face([-x,0,z,-x,.04*height,z,-x,y,-z,-x,0,-z],0x6D7776);
+    g.face([x,0,-z,x,y,-z,x,.04*height,z,x,0,z],0x6D7776);
+    b(0,0,-.461,.97,.89,.051,main);
+    for (const side of [-1,1]) b(side*.443,.025,.405,.08,.045,.12,accent);
+    break;
+  }
+  case 'feedStack':
+    b(0,0,0,.99,.111,.96,wood);
+    for (const x of [-.24,.24]) for (const z of [-.22,.22]) {
+      b(x,.11,z,.44,.34,.411,main);
+      b(x,.43,z,.41,.184,.385,accent);
+    }
+    b(0,.59,-.17,.78,.26,.39,main);
+    b(0,.833,-.17,.71,.107,.36,accent);
+    b(-.20,.925,-.169,.098,.063,.301,0xEFD1A4);
+    break;
+  case 'deliveryRover':
+    for (const x of [-.39,.39]) for (const z of [-.32,.31]) {
+      b(x,0,z,.21,.28,.27,dark);
+      b(x,.076,z,.22,.126,.129,main);
+    }
+    b(0,.14,0,.78,.23,.94,dark);
+    b(0,.34,-.07,.78,.37,.74,main,2);
+    b(0,.71,-.07,.82,.10,.78,accent);
+    b(0,.377,.38,.73,.19,.22,main,2);
+    for (const x of [-.24,.24]) b(x,.43,.487,.18,.07,.024,0xDBF5ED,3);
+    b(.245,.81,-.28,.047,.115,.054,dark);
+    b(.245,.925,-.28,.081,.067,.075,accent);
+    break;
+  case 'salvageTug':
+    b(0,0,-.03,.72,.21,.79,dark);
+    b(0,.11,-.045,.97,.20,.80,main);
+    b(0,.115,.398,.63,.19,.19,main);
+    b(0,.277,-.032,.88,.072,.87,accent);
+    b(0,.34,.16,.64,.47,.43,main);
+    b(0,.84,.16,.77,.074,.49,accent);
+    b(0,.60,.378,.53,.18,.034,0x84A8AA,3);
+    for (const x of [-.326,.326]) b(x,.60,.16,.04,.18,.28,0x84A8AA,3);
+    c(.29,.336,-.16,.086,.072,.56,dark);
+    b(0,.35,-.30,.51,.15,.24,wood);
+    break;
+  case 'curlingStone':
+    c(0,0,0,.29,.441,.22,0x737F8B,12);
+    c(0,.22,0,.441,.326,.34,0xB2B9BC,12);
+    c(0,.56,0,.326,.265,.116,accent,12);
+    for (const x of [-.106,.106]) b(x,.67,0,.067,.24,.102,accent);
+    b(0,.89,0,.315,.095,.118,accent);
+    break;
+  case 'snowSled':
+    for (const x of [-.36,.36]) {
+      b(x,.024,-.061,.108,.075,.83,dark);
+      b(x,.08,.396,.108,.16,.151,dark);
+      for (const z of [-.28,.23]) b(x,.1,z,.075,.23,.08,accent);
+    }
+    b(0,.307,-.057,.85,.13,.8,main);
+    for (const x of [-.28,0,.28]) b(x,.436,-.057,.225,.074,.78,accent);
+    b(0,.51,-.33,.79,.32,.13,main);
+    b(0,.83,-.33,.86,.095,.14,accent);
+    break;
+  case 'mechanismPad': {
+    const radius = width*.5;
+    g.disk(0,.028,0,radius,main,24);
+    g.disk(0,.030,0,radius*.91,accent,24);
+    g.disk(0,.032,0,radius*.76,main,24);
+    for (const side of [-1,1]) {
+      g.plane(side*.28,.034,0,.10,.56,accent);
+      g.plane(0,.035,side*.28,.56,.10,accent);
+    }
+    g.disk(0,.036,0,.13,accent,8);
+    break;
+  }
+  case 'mechanismKey':
+    c(0,0,0,.49,.44,.15,main,8);
+    c(0,.15,0,.44,.32,.45,main,8);
+    c(0,.60,0,.35,.35,.10,accent,8);
+    for (const side of [-1,1]) b(side*.21,.70,0,.13,.21,.17,accent);
+    b(0,.91,0,.55,.08,.19,accent);
+    g.disk(0,.027,0,width*.78,accent,16);
+    break;
+  case 'mechanismSlab':
+    b(0,0,0,.96,.93,.97,main);
+    b(0,.92,0,1,.08,1,accent);
+    for (const y of [.24,.49,.74]) b(0,y,.491,.84,.045,.018,accent);
+    break;
+  case 'mechanismPool':
+    g.disk(0,.065,0,width*.50,accent,28);
+    g.disk(0,.069,0,width*.448,main,28);
+    for (const z of [-.98,.25,.97]) g.plane(.22,.072,z,1.93,.06,accent);
+    break;
   }
   return g.data;
 }

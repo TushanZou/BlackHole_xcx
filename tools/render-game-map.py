@@ -205,7 +205,7 @@ def render(data, output):
     metadata.add_text("DesignViewport", "x".join(map(str, camera["viewport"])))
     metadata.add_text("PixelsPerMeter", f"{scale:.8f}")
     metadata.add_text("CameraOffset", ",".join(map(str, camera["offset"])))
-    metadata.add_text("TargetCount", str(len(data["objects"])))
+    metadata.add_text("TargetCount", str(data["targetCount"]))
     metadata.add_text("PlayableBounds", f"[-{limit}, {limit}] x [-{limit}, {limit}] m")
     image.save(output, compress_level=3, pnginfo=metadata)
 
@@ -213,4 +213,4 @@ def render(data, output):
 if __name__ == "__main__":
     for entry in json.load(sys.stdin.buffer):
         render(entry, Path(sys.argv[1]) / (entry["id"] + "-game.png"))
-        print(f'{entry["id"]}-game: {len(entry["objects"])} targets', flush=True)
+        print(f'{entry["id"]}-game: {entry["targetCount"]} targets', flush=True)

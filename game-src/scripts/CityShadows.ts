@@ -30,7 +30,7 @@ export class CityShadows {
     const person = spawn.kind === 'person';
     const vehicle = target.vehicle;
     const building = form.mass >= 45;
-    if (target.state === 'gone' || (!person && !vehicle && !building)) return;
+    if (!target.present || target.state === 'gone' || (!person && !vehicle && !building)) return;
 
     const pitch = Math.abs(Math.sin(target.pitch));
     const roll = Math.abs(Math.sin(target.roll));

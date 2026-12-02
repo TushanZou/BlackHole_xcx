@@ -5,18 +5,21 @@ const { patchWindowAdapter } = require('../tools/cocos-wechat-window-cache.cjs')
 const { LIMIT, MAX_DIAMETER, ROUND_SECONDS, Target, World, radiusFor, types } = require('../game-src/scripts/World.ts');
 const { DirectionControl, movementStep, MOVE_SPEED, MOVE_VECTORS, GROUND_UP_SCALE } = require('../game-src/scripts/DirectionControl.ts');
 const { CityStressTest, MotionProbe } = require('../game-src/scripts/Performance.ts');
-const { createSpawns, Geometry, groundGeometry, modelGeometry } = require('../game-src/scripts/City.ts');
 const { CityShadows } = require('../game-src/scripts/CityShadows.ts');
 // Mirror the editor's extensionless TypeScript imports for the map modules.
 const resolveGeometry = require('node:module').registerHooks({
   resolve(specifier, context, next) {
-    if ((context.parentURL?.endsWith('/ThemeGeometry.ts') && (specifier === './City' || specifier === './ThemeMaps')) ||
+    if (specifier === './MapFeatures' || specifier === './MapInteractions' ||
+        (context.parentURL?.endsWith('/ThemeGeometry.ts') && (specifier === './City' || specifier === './ThemeMaps')) ||
         (context.parentURL?.endsWith('/ThemeMaps.ts') && specifier === './ThemeDistricts')) {
       return next(specifier + '.ts', context);
     }
     return next(specifier, context);
   }
 });
+const { createSpawns, Geometry, groundGeometry, modelGeometry } = require('../game-src/scripts/City.ts');
+const { MAP_FEATURES } = require('../game-src/scripts/MapFeatures.ts');
+const { mapInteractions } = require('../game-src/scripts/MapInteractions.ts');
 const { MAP_CHOICES, THEMES, THEME_CELL, districtAt, mapScoreKey, themeSpawns } = require('../game-src/scripts/ThemeMaps.ts');
 const { themeGround, sceneryGeometry } = require('../game-src/scripts/ThemeGeometry.ts');
 resolveGeometry.deregister();
@@ -256,6 +259,53 @@ test('objects tip and descend at the contact edge without following the centre',
   assert.ok(box.y < 0);
 });
 
+test('the growth hint selects nearby newly eligible targets, respects a cap and expires', () => {
+  const spawn = (kind, x) => ({ kind, x, z: 9, yaw: 0, color: 0 });
+  const world = new World([spawn('box',-6),spawn('trafficLight',-4),spawn('bench',-5),spawn('bench',20)]);
+  const hint = [];
+  world.start();
+  world.collectNewlyEdible(hint,2);
+  assert.deepEqual(hint,[]);
+  world.mass = 25;
+  step(world,.3);
+  world.collectNewlyEdible(hint,2);
+  assert.deepEqual(hint.map(target => target.spawn.kind),['bench','trafficLight']);
+  world.collectNewlyEdible(hint,1);
+  assert.deepEqual(hint.map(target => target.spawn.kind),['bench']);
+  world.pause();
+  world.collectNewlyEdible(hint,2);
+  assert.deepEqual(hint,[]);
+  world.resume();
+  step(world,1.2);
+  world.collectNewlyEdible(hint,2);
+  assert.deepEqual(hint,[]);
+  world.reset('maximum');
+  assert.equal(world.hintOpacity,0);
+});
+
+test('headquarters, train and theatre have different tilt directions and sink timing', () => {
+  const shape = (id, kind) => {
+    const spawn = themeSpawns(THEMES.find(map => map.id === id)).find(spawn => spawn.scenery.shape === kind);
+    return new Target({ ...spawn, x: 0, z: 0, yaw: 0, route: undefined });
+  };
+  const tower = shape('cyberpunk','headquarters');
+  const train = shape('cyberpunk','railTrain');
+  const theatre = shape('ruins','amphitheater');
+  for (const target of [tower,train,theatre]) {
+    target.startFall(3,1,10);
+    assert.equal(target.updateFall(target.form.duration*.20),false);
+  }
+  assert.equal(tower.y,0);
+  assert.ok(tower.roll < 0);
+  assert.ok(train.pitch > .6 && train.roll === 0 && train.pivotY > 6 && train.y < 0);
+  assert.ok(theatre.roll < 0 && theatre.pitch === 0 && theatre.y < 0);
+  for (const target of [tower,train,theatre]) {
+    assert.equal(target.updateFall(target.form.duration),true);
+    target.reset();
+    assert.deepEqual([target.state,target.y,target.pitch,target.roll],['standing',0,0,0]);
+  }
+});
+
 test('a car casts a soft ground shadow that separates during the tip and fades on descent', () => {
   const world = new World([{ kind: 'car', x: -9, z: 10.25, yaw: 0, color: 0 }]);
   const car = world.targets[0];
@@ -439,6 +489,32 @@ test('the 15-second stress route turns repeatedly while vehicles and buildings f
   assert.ok(result.swallowed >= 40);
 });
 
+test('the themed device stress routes cover their intended load and report frame timing independently', () => {
+  for (const id of ['cyberpunk','farm']) {
+    const theme = THEMES.find(map => map.id === id);
+    const world = new World(themeSpawns(theme),theme.milestones);
+    const stress = new CityStressTest(world,0,id);
+    // Synthetic timestamps verify coverage, not device performance.
+    for (let frame=0; frame<=970 && !stress.finished; frame++) {
+      const time = frame * dt * 1000;
+      stress.move(world,time,dt);
+      stress.record(world,time,1,110);
+    }
+    const result = stress.summary(world,900000);
+    assert.equal(result.loadCovered,true,id);
+    assert.equal(result.frameTargetMet,true,id);
+    assert.deepEqual(result.coverage,[true,true,true],id);
+    assert.ok(result.turns >= 7 && result.peakFalls >= 10,id);
+    if (id === 'farm') assert.ok(result.tripleFrames > 0);
+  }
+  const world = new World([]);
+  const slow = new CityStressTest(world,0,'farm');
+  for (let now=0; now<=16000; now+=40) slow.record(world,now,1,0);
+  const result = slow.summary(world,900000);
+  assert.equal(result.frameTargetMet,false);
+  assert.equal(result.loadCovered,false);
+});
+
 test('real street layout supports separate west and east routes to a landmark', () => {
   const routes = [
     [[-12,2.2],[-15.3,2.2],[-18.6,2.2],[-19.4,4.45],[-5,2.3],[2.65,12],
@@ -479,7 +555,10 @@ test('all generated geometry is indexed within its vertex and color buffers', ()
     for (const prop of theme.props) meshes.push(sceneryGeometry(prop));
   }
   const variants = new Map(createSpawns().map(spawn => [`${spawn.kind}-${spawn.color}`, spawn]));
-  for (const { kind, color } of variants.values()) meshes.push(modelGeometry(kind, color));
+  for (const { kind, color } of variants.values()) {
+    if (kind !== 'scenery') meshes.push(modelGeometry(kind, color));
+  }
+  for (const form of MAP_FEATURES.town.forms) meshes.push(sceneryGeometry(form));
   for (const mesh of meshes) {
     const vertices = mesh.positions.length / 3;
     assert.ok(vertices > 0 && mesh.indices.length > 0 && vertices < 65536);
@@ -506,8 +585,8 @@ test('ten themed maps have distinct layouts, local records and complete prop set
     const spawns = themeSpawns(theme);
     assert.ok(spawns.length > 2000, theme.name);
     assert.equal(theme.districts.length, theme.id === 'farm' ? 10 : 9, theme.name);
-    const kinds = { cyberpunk: 80, desert: 71, farm: 78 }[theme.id] ?? 70;
-    assert.equal(new Set(theme.props.map(prop => prop.label)).size, kinds, theme.name);
+    const kinds = { cyberpunk: 81, desert: 72, farm: 82 }[theme.id] ?? 71;
+    assert.equal(new Set(theme.props.map(prop => prop.label)).size, kinds+MAP_FEATURES[theme.id].forms.length, theme.name);
     assert.ok(new Set(theme.props.map(prop => prop.shape)).size >= 24, theme.name);
     const placed = new Set(spawns.map(spawn => spawn.scenery));
     assert.deepEqual(placed, new Set(theme.props), theme.name);
@@ -524,6 +603,291 @@ test('ten themed maps have distinct layouts, local records and complete prop set
     const base = themeGround(theme).positions;
     assert.ok(Math.abs(base[0]) >= LIMIT + MAX_DIAMETER/2, theme.name);
   }
+});
+
+test('all eleven feature districts have clear footprints and targets for multiple growth stages', () => {
+  function footprint(spawn) {
+    const {width,length} = spawn.scenery ?? types[spawn.kind];
+    const yaw = spawn.route?.yaw ?? spawn.yaw;
+    const travel = spawn.route?.length ?? 0;
+    const sin = Math.sin(yaw), cos = Math.cos(yaw);
+    return [spawn.x+sin*travel/2,spawn.z+cos*travel/2,
+      (width*Math.abs(cos)+(length+travel)*Math.abs(sin))/2,
+      (width*Math.abs(sin)+(length+travel)*Math.abs(cos))/2];
+  }
+
+  for (const map of MAP_CHOICES) {
+    const feature = MAP_FEATURES[map.id];
+    assert.ok(map.detail.startsWith(feature.name+' · '),map.name);
+    const theme = THEMES.find(theme => theme.id === map.id);
+    const spawns = theme ? themeSpawns(theme) : createSpawns();
+    const local = spawns.filter(spawn => Math.abs(spawn.x-feature.x)<16 && Math.abs(spawn.z-feature.z)<16);
+    const featured = new Set(feature.spawns);
+    assert.ok(feature.spawns.length >= 12 && feature.spawns.length <= 20,map.name);
+    assert.equal(local.filter(spawn => featured.has(spawn)).length,feature.spawns.length,map.name);
+    assert.ok(feature.spawns.filter(spawn => spawn.scenery.diameter <= 1.5 && spawn.z >= feature.z+4).length >= 4,map.name);
+    assert.ok(feature.spawns.some(spawn => spawn.scenery.diameter >= 4.5 && spawn.scenery.diameter <= 8),map.name);
+    for (const spawn of feature.spawns) {
+      const [x,z,w,l] = footprint(spawn);
+      assert.ok(Math.abs(x)+w <= LIMIT && Math.abs(z)+l <= LIMIT,spawn.scenery.label);
+      for (const other of local) {
+        if (other === spawn) continue;
+        const [ox,oz,ow,ol] = footprint(other);
+        assert.ok(Math.abs(x-ox)+.025 >= w+ow || Math.abs(z-oz)+.025 >= l+ol,
+          `${map.name} ${spawn.scenery.label} / ${other.scenery?.label ?? other.kind}`);
+      }
+    }
+
+    const small = feature.spawns.find(spawn => spawn.scenery.diameter <= 1.5);
+    const medium = feature.spawns.find(spawn => spawn.scenery.diameter === 2.45);
+    const world = new World([small,medium]);
+    const [smallTarget,mediumTarget] = world.targets;
+    world.start();
+    world.x = small.x;
+    world.z = small.z;
+    step(world,.7);
+    assert.equal(smallTarget.state,'gone',map.name);
+    world.x = medium.x;
+    world.z = medium.z;
+    step(world,.7);
+    assert.equal(mediumTarget.state,'standing',map.name);
+    world.mass = 20;
+    world.radius = radiusFor(world.mass);
+    step(world,.7);
+    assert.equal(mediumTarget.state,'gone',map.name);
+  }
+});
+
+test('feature vehicles can be intercepted and lunar deliveries follow the round clock', () => {
+  for (const id of ['grassland','cyberpunk','pirate','snow']) {
+    const [spawn] = MAP_FEATURES[id].spawns.filter(spawn => spawn.route);
+    const world = new World([spawn]);
+    world.reset('maximum');
+    world.start();
+    const [vehicle] = world.targets;
+    const original = [vehicle.x,vehicle.z];
+    step(world,.7);
+    assert.notDeepEqual([vehicle.x,vehicle.z],original,id);
+    world.x = vehicle.x;
+    world.z = vehicle.z;
+    step(world,1);
+    assert.equal(vehicle.state,'gone',id);
+    step(world,spawn.route.length/spawn.route.speed*2+.5);
+    assert.equal(vehicle.state,'gone',id);
+    assert.equal(world.count,1,id);
+    world.reset();
+    assert.equal(vehicle.state,'standing',id);
+    assert.deepEqual([vehicle.x,vehicle.z],original,id);
+  }
+
+  const spawns = MAP_FEATURES.space.spawns.filter(spawn => spawn.route);
+  const world = new World(spawns);
+  const [first,second] = world.targets;
+  world.reset('maximum');
+  world.start();
+  world.time = 44;
+  world.x = first.x;
+  world.z = first.z;
+  step(world,.25);
+  assert.equal(first.present,false);
+  assert.equal(world.activeFalls,0);
+  [world.x,world.z] = [0,0];
+  world.pause();
+  const pausedAt = world.time;
+  step(world,2);
+  assert.equal(world.time,pausedAt);
+  assert.equal(world.journeyNotice,'');
+  world.resume();
+  step(world,1);
+  assert.ok(first.present && !second.present);
+  assert.equal(world.journeyNotice,'月壤样本车正在返回回收站');
+  world.x = first.x;
+  world.z = first.z;
+  step(world,.75);
+  assert.equal(first.state,'gone');
+  [world.x,world.z] = [0,0];
+  world.time = 47;
+  step(world,.2);
+  assert.equal(second.present,true);
+  assert.equal(world.journeyNotice,'月壤样本车正在返回回收站');
+  step(world,spawns[1].route.length/spawns[1].route.speed);
+  assert.equal(first.state,'gone');
+  assert.equal(second.present,false);
+  assert.equal(world.journeyNotice,'');
+  assert.equal(world.count,1);
+  world.reset();
+  assert.ok(world.targets.every(target => !target.present && target.state === 'standing'));
+});
+
+test('two interactions on every map arm, perform, and reset through normal world updates', () => {
+  const names = new Set();
+  for (const map of MAP_CHOICES) {
+    const theme = THEMES.find(theme => theme.id === map.id);
+    const spawns = theme ? themeSpawns(theme) : createSpawns();
+    const interactions = mapInteractions(map.id,spawns);
+    assert.equal(interactions.length,2,map.name);
+    for (const interaction of interactions) {
+      names.add(interaction.name);
+      const world = new World(spawns,theme?.milestones,interactions);
+      const bound = new Map(world.targets.map(target => [target.spawn,target]));
+      const baseline = interaction.stages.map(({spawn}) => {
+        const target = bound.get(spawn);
+        return [target.present,target.x,target.y,target.z,target.pitch,target.yaw];
+      });
+      assert.ok(interaction.stages.every(({spawn}) => {
+        const t = bound.get(spawn);
+        return Math.abs(t.x) <= LIMIT && Math.abs(t.z) <= LIMIT &&
+          t.interactionBounds?.every(([x,z]) => Math.abs(x) <= LIMIT && Math.abs(z) <= LIMIT);
+      }),interaction.name);
+      world.start();
+      const prompt = interaction.controls[0];
+      [world.x,world.z] = [prompt.x,prompt.z];
+      assert.ok(world.interactionHint.startsWith(interaction.hint),interaction.name);
+
+      if (interaction.mode === 'hold') {
+        step(world,.31);
+        assert.equal(world.interactionNotice,'',interaction.name);
+        world.pause();
+        step(world,1);
+        assert.ok(bound.get(prompt).present,interaction.name);
+        world.resume();
+        step(world,.31);
+        assert.ok(!bound.get(prompt).present,interaction.name);
+      } else {
+        for (const control of interaction.controls.slice(0,interaction.mode === 'all' ? undefined : 1)) {
+          [world.x,world.z] = [control.x,control.z];
+          step(world,.53);
+          assert.equal(bound.get(control).state,'gone',interaction.name);
+        }
+      }
+      assert.equal(world.interactionNotice,interaction.notice,interaction.name);
+      [world.x,world.z] = [0,96];
+      step(world,4.75);
+      assert.ok(interaction.stages.some(({spawn},i) => {
+        const t = bound.get(spawn);
+        return t.present !== baseline[i][0] || t.scripted || !!t.routeOverride;
+      }),interaction.name);
+      assert.equal(world.interactionNotice,'',interaction.name);
+      assert.equal(world.interactionHint,'',interaction.name);
+      world.reset();
+      for (const control of interaction.controls) {
+        const t = bound.get(control);
+        assert.ok(t.state === 'standing' && t.present,interaction.name);
+      }
+      assert.deepEqual(interaction.stages.map(({spawn}) => {
+        const t = bound.get(spawn);
+        return [t.present,t.x,t.y,t.z,t.pitch,t.yaw];
+      }),baseline,interaction.name);
+    }
+  }
+  assert.equal(names.size,22);
+});
+
+test('ice stones can be intercepted mid-slide and vault rewards wait for the second key', () => {
+  const get = id => {
+    const theme = THEMES.find(theme => theme.id === id);
+    const spawns = themeSpawns(theme);
+    const interactions = mapInteractions(id,spawns);
+    const world = new World(spawns,theme.milestones,interactions);
+    world.start();
+    return { world, scene: interactions[0] };
+  };
+  const {world:snow,scene:curl} = get('snow');
+  const goal = curl.stages[0];
+  const stone = snow.targets.find(target => target.spawn === goal.spawn);
+  [snow.x,snow.z] = [curl.x,curl.z];
+  step(snow,.8);
+  assert.ok(stone.present && stone.z < goal.spawn.z && stone.z > goal.motion.to[1]);
+  [snow.x,snow.z] = [stone.x,stone.z];
+  step(snow,.65);
+  assert.equal(stone.state,'gone');
+  step(snow,2);
+  assert.equal(stone.state,'gone');
+
+  const {world:ruins,scene:vault} = get('ruins');
+  const reward = ruins.targets.find(target => target.spawn === vault.stages.find(stage => stage.hidden).spawn);
+  const [first,second] = vault.controls;
+  [ruins.x,ruins.z] = [first.x,first.z];
+  step(ruins,.75);
+  assert.equal(ruins.interactionNotice,'双石锁 1/2');
+  assert.equal(reward.present,false);
+  [ruins.x,ruins.z] = [second.x,second.z];
+  step(ruins,1.75);
+  assert.equal(reward.present,true);
+});
+
+test('rerouted robots stop at maintenance and an early moon choice parks only its selected rover', () => {
+  const cyber = THEMES.find(theme => theme.id === 'cyberpunk');
+  const spawns = themeSpawns(cyber);
+  const interactions = mapInteractions('cyberpunk',spawns);
+  const city = new World(spawns,cyber.milestones,interactions);
+  const [routing] = interactions;
+  city.start();
+  [city.x,city.z] = [routing.x,routing.z];
+  step(city,3.5);
+  const redirects = routing.stages.filter(stage => stage.spawn.route);
+  for (const {spawn,motion} of redirects) {
+    const t = city.targets.find(target => target.spawn === spawn);
+    assert.deepEqual([t.x,t.z],motion.to);
+  }
+
+  const moon = THEMES.find(theme => theme.id === 'space');
+  const lunarSpawns = themeSpawns(moon);
+  const scenes = mapInteractions('space',lunarSpawns);
+  const space = new World(lunarSpawns,moon.milestones,scenes);
+  const [docks] = scenes;
+  const [left,right] = docks.stages.filter(stage => stage.route);
+  space.start();
+  [space.x,space.z] = [docks.x,docks.z];
+  step(space,.62);
+  const a = space.targets.find(t => t.spawn === left.spawn);
+  const b = space.targets.find(t => t.spawn === right.spawn);
+  assert.ok(!a.present && !b.present);
+  assert.equal(a.routeOverride,left.route);
+  assert.equal(b.routeOverride,undefined);
+  [space.x,space.z] = [0,0];
+  space.time = 45;
+  step(space,15);
+  assert.ok(a.present && !b.present);
+  assert.ok(Math.abs(a.x-(docks.x-3.3)) < .001);
+  space.reset();
+  assert.equal(a.routeOverride,undefined);
+  space.start();
+  space.time = 45;
+  [space.x,space.z] = [docks.x,docks.z];
+  step(space,.62);
+  assert.equal(a.routeOverride,undefined);
+  assert.equal(space.interactionNotice,'');
+});
+
+test('all eleven maps place one additional landmark and allow it to be swallowed and reset', () => {
+  const shapes = new Set();
+  for (const map of MAP_CHOICES) {
+    const theme = THEMES.find(candidate => candidate.id === map.id);
+    const spawns = theme ? themeSpawns(theme) : createSpawns();
+    const sites = spawns.filter(spawn => theme ? spawn.scenery === theme.signature.form : spawn.kind === 'clockExchange');
+    assert.equal(sites.length,1,map.name);
+    const [site] = sites;
+    const world = new World([site],theme?.milestones);
+    const [target] = world.targets;
+    assert.ok(target.form.height >= 14 && target.form.diameter <= MAX_DIAMETER,map.name);
+    shapes.add(site.scenery?.shape ?? site.kind);
+    world.start();
+    world.x = site.x;
+    world.z = site.z;
+    step(world,.15);
+    assert.equal(target.state,'standing',map.name);
+    world.reset('maximum');
+    world.x = site.x;
+    world.z = site.z;
+    world.start();
+    step(world,1.2);
+    assert.equal(target.state,'gone',map.name);
+    assert.equal(world.count,1,map.name);
+    world.reset();
+    assert.equal(target.state,'standing',map.name);
+  }
+  assert.equal(shapes.size,11);
 });
 
 test('all themed maps progress from small finds to a landmark and the cap within one round', () => {
@@ -597,6 +961,62 @@ test('the farm creek has three swallowable bridges and its livestock and harvest
     step(world, .8);
     assert.equal(bridge.state, 'gone');
   }
+});
+
+test('farm orchard rows and market aisles give way to two timed convoys through the loading yard', () => {
+  const farm = THEMES.find(map => map.id === 'farm');
+  const spawns = themeSpawns(farm);
+  const rows = spawns.filter(spawn => spawn.scenery.shape === 'fruitTree' && spawn.x >= -70 && spawn.x < -52 &&
+    spawn.z >= -70 && spawn.z <= -45);
+  assert.equal(rows.length,18);
+  assert.equal(new Set(rows.map(spawn => spawn.x)).size,4);
+  const stalls = spawns.filter(spawn => spawn.scenery.label === '条纹遮阳摊' && Math.abs(spawn.x-28)<14 &&
+    Math.abs(spawn.z-28)<14);
+  assert.equal(stalls.length,6);
+  assert.ok(stalls.every(spawn => Math.abs(spawn.z-28)>6));
+  assert.equal(spawns.filter(spawn => spawn.scenery.shape === 'loadingRamp').length,2);
+  const trucks = spawns.filter(spawn => spawn.route?.journey);
+  assert.equal(trucks.length,6);
+  const depots = trucks.map(spawn => spawn.route.journey.startsAt);
+  assert.deepEqual(depots.filter((_,i) => i%3===0),[24,91]);
+  assert.ok(trucks.every(spawn => spawn.route.journey.legs.some(leg => leg.x === 28 && leg.z === 28)));
+  const world = new World(trucks,farm.milestones);
+  world.reset('maximum');
+  world.start();
+  const first = world.targets[0], second = world.targets[3];
+  world.x = first.x;
+  world.z = first.z;
+  step(world,1);
+  assert.equal(first.present,false);
+  assert.equal(world.activeFalls,0);
+  world.x = world.z = 85;
+  world.time = 24;
+  step(world,1.55);
+  assert.equal(first.present,true);
+  assert.equal(world.targets[1].present,true);
+  assert.equal(second.present,false);
+  assert.equal(world.journeyNotice,'运粮车队已从果园出发');
+  assert.ok(first.z < world.targets[1].z);
+  const route = trucks[0].route;
+  const marketLeg = route.journey.legs.findIndex(leg => leg.x === 28 && leg.z === 28);
+  const toMarket = route.journey.legs.slice(0,marketLeg).reduce((total,leg) => total+leg.length,0);
+  world.time = 24+toMarket/route.speed;
+  step(world,dt);
+  assert.ok(Math.hypot(first.x-28,first.z-28)<.22);
+  world.time = 24+route.length/route.speed;
+  step(world,dt);
+  assert.equal(first.present,false);
+  world.time = 91;
+  world.x = second.x;
+  world.z = second.z;
+  step(world,dt);
+  assert.equal(second.state,'falling');
+  step(world,.7);
+  assert.equal(second.state,'gone');
+  assert.equal(world.count,1);
+  world.reset();
+  assert.equal(world.journeyNotice,'');
+  assert.ok(world.targets.every(target => !target.present && target.state === 'standing'));
 });
 
 test('desert caravans move along three routes and the gorge bridges and temple can be swallowed', () => {

@@ -11,6 +11,7 @@ import type { Target } from './World';
 const RAD_TO_DEG = 180 / Math.PI;
 const CHUNK_SIZE = 16;
 const AIM = new Vec3();
+const HINT_LIMIT = 6;
 
 type Model = {
   target: Target; node: Node; renderer: MeshRenderer; standing: Material;
@@ -33,6 +34,12 @@ export class CityView {
   private readonly solid: Material;
   private readonly walking: Material;
   private readonly falling: Material;
+  private readonly hintMaterial: Material;
+  private readonly hintColor = new Vec4(1,.86,.44,1);
+  private readonly hintTargets: Target[] = [];
+  private readonly hints: { node: Node; renderer: MeshRenderer }[] = [];
+  private readonly pivot = new Vec3();
+  private readonly turnedPivot = new Vec3();
   private readonly shadowMaterial: Material;
   private readonly shadowBatch: CityShadows;
   private readonly shadowMesh: Mesh;
@@ -69,6 +76,16 @@ export class CityView {
     this.solid = this.material(effect, { USE_INSTANCING: instancing });
     this.walking = this.material(effect, { USE_INSTANCING: instancing, CITY_WALK: true });
     this.falling = this.material(effect, { USE_INSTANCING: instancing, CITY_HOLE: true, CITY_CLIP: true });
+    this.hintMaterial = new Material();
+    this.hintMaterial.initialize({ effectAsset: effect, technique: 2 });
+    for (let i=0; i<HINT_LIMIT; i++) {
+      const node = new Node('可吞目标描边');
+      this.root.addChild(node);
+      const renderer = node.addComponent(MeshRenderer);
+      renderer.setMaterial(this.hintMaterial,0);
+      node.active = false;
+      this.hints.push({node,renderer});
+    }
     this.ground = this.material(effect, { CITY_HOLE: true, CITY_GROUND: true });
     if (theme) {
       const { r, g, b } = Color.fromHEX(new Color(), theme.accent);
@@ -128,11 +145,13 @@ export class CityView {
 
   private chunkFor(target: Target) {
     const { x, z, route } = target.spawn;
-    const endX = route ? x + Math.sin(route.yaw) * route.length : x;
-    const endZ = route ? z + Math.cos(route.yaw) * route.length : z;
+    const legs = route?.journey?.legs;
+    const last = legs?.[legs.length-1];
+    const endX = last ? last.x + last.dx*last.length : route ? x + Math.sin(route.yaw)*route.length : x;
+    const endZ = last ? last.z + last.dz*last.length : route ? z + Math.cos(route.yaw)*route.length : z;
     const column = Math.floor((x + endX) / (2 * CHUNK_SIZE));
     const row = Math.floor((z + endZ) / (2 * CHUNK_SIZE));
-    const key = `${column},${row}`;
+    const key = route?.journey ? `journey:${route.x},${route.z}` : `${column},${row}`;
     let chunk = this.chunks.get(key);
     if (!chunk) {
       const node = new Node('街区');
@@ -151,6 +170,24 @@ export class CityView {
     chunk.maxSide = Math.max(chunk.maxSide, Math.max(startSide, endSide) + margin);
     chunk.minFront = Math.min(chunk.minFront, Math.min(startFront, endFront) - margin - heightMargin);
     chunk.maxFront = Math.max(chunk.maxFront, Math.max(startFront, endFront) + margin + heightMargin);
+    for (const leg of legs ?? []) {
+      const side = .8*leg.x - .6*leg.z;
+      const front = (.6*leg.x + .8*leg.z) / GROUND_UP_SCALE;
+      const lastSide = side + (.8*leg.dx-.6*leg.dz)*leg.length;
+      const lastFront = front + (.6*leg.dx+.8*leg.dz)*leg.length/GROUND_UP_SCALE;
+      chunk.minSide = Math.min(chunk.minSide,side-margin,lastSide-margin);
+      chunk.maxSide = Math.max(chunk.maxSide,side+margin,lastSide+margin);
+      chunk.minFront = Math.min(chunk.minFront,front-margin-heightMargin,lastFront-margin-heightMargin);
+      chunk.maxFront = Math.max(chunk.maxFront,front+margin+heightMargin,lastFront+margin+heightMargin);
+    }
+    for (const [x,z] of target.interactionBounds ?? []) {
+      const side = .8*x - .6*z;
+      const front = (.6*x + .8*z) / GROUND_UP_SCALE;
+      chunk.minSide = Math.min(chunk.minSide,side-margin);
+      chunk.maxSide = Math.max(chunk.maxSide,side+margin);
+      chunk.minFront = Math.min(chunk.minFront,front-margin-heightMargin);
+      chunk.maxFront = Math.max(chunk.maxFront,front+margin);
+    }
     return chunk;
   }
 
@@ -268,6 +305,7 @@ export class CityView {
       this.shadowRenderer.node.active = false;
     }
     this.shadowCount = shadowCount;
+    this.renderHints(world,halfWidth);
     for (const speck of this.dust) {
       if (!speck.node.active) continue;
       speck.age += dt;
@@ -282,10 +320,44 @@ export class CityView {
     }
   }
 
+  private renderHints(world: World, halfWidth: number) {
+    world.collectNewlyEdible(this.hintTargets,HINT_LIMIT+4);
+    const opacity = world.hintOpacity;
+    if (this.hintTargets.length && this.hintColor.w !== opacity) {
+      this.hintColor.w = opacity;
+      this.hintMaterial.setProperty('hintColor',this.hintColor);
+    }
+    let used = 0;
+    const thickness = this.zoom * .0058;
+    for (const target of this.hintTargets) {
+      if (used === HINT_LIMIT) break;
+      const { width, height, length } = target.form;
+      const dx = target.x-this.focalX, dz = target.z-this.focalZ;
+      const margin = Math.max(width,length)*.65;
+      const front = (.6*dx+.8*dz) / GROUND_UP_SCALE;
+      if (Math.abs(.8*dx-.6*dz) > halfWidth + margin || front < -this.zoom-margin ||
+          front > this.zoom+margin+height*.75) continue;
+      const {node,renderer} = this.hints[used++];
+      const mesh = this.getModel(target);
+      if (renderer.mesh !== mesh) renderer.mesh = mesh;
+      const sx = 1 + thickness/width, sy = 1 + thickness/height, sz = 1 + thickness/length;
+      node.setScale(sx,sy,sz);
+      node.setRotationFromEuler(target.pitch*RAD_TO_DEG,target.yaw*RAD_TO_DEG,target.roll*RAD_TO_DEG);
+      // Scale the inverted hull around its center so it outlines the roof as well as the base.
+      this.pivot.set(0,-thickness*(target.pivotY ? target.pivotY/height : .45),0);
+      Vec3.transformQuat(this.turnedPivot,this.pivot,node.rotation);
+      node.setPosition(target.x+this.turnedPivot.x,target.y+this.turnedPivot.y,target.z+this.turnedPivot.z);
+      if (!node.active) node.active = true;
+    }
+    for (let i=used; i<this.hints.length; i++) {
+      if (this.hints[i].node.active) this.hints[i].node.active = false;
+    }
+  }
+
   private renderChunk(chunk: Chunk, halfWidth: number) {
     for (const model of chunk.actors) {
       const { target, node } = model;
-      if (target.state === 'gone') {
+      if (!target.present || target.state === 'gone') {
         if (node.active) node.active = false;
         continue;
       }
@@ -296,14 +368,23 @@ export class CityView {
         model.falling = falling;
         model.renderer.setMaterial(falling ? this.falling : model.standing, 0);
       }
-      if (model.x !== target.x || model.y !== target.y || model.z !== target.z) {
-        node.setPosition(model.x = target.x, model.y = target.y, model.z = target.z);
-      }
-      if (model.pitch !== target.pitch || model.yaw !== target.yaw || model.roll !== target.roll) {
+      const rotated = model.pitch !== target.pitch || model.yaw !== target.yaw || model.roll !== target.roll;
+      if (rotated) {
         model.pitch = target.pitch;
         model.yaw = target.yaw;
         model.roll = target.roll;
         node.setRotationFromEuler(model.pitch * RAD_TO_DEG, model.yaw * RAD_TO_DEG, model.roll * RAD_TO_DEG);
+      }
+      if (model.x !== target.x || model.y !== target.y || model.z !== target.z || (rotated && target.pivotY)) {
+        model.x = target.x;
+        model.y = target.y;
+        model.z = target.z;
+        if (falling && target.pivotY) {
+          this.pivot.set(0,target.pivotY,0);
+          Vec3.transformQuat(this.turnedPivot,this.pivot,node.rotation);
+          node.setPosition(model.x-this.turnedPivot.x, model.y+target.pivotY-this.turnedPivot.y,
+            model.z-this.turnedPivot.z);
+        } else node.setPosition(model.x,model.y,model.z);
       }
       const relX = target.x - this.focalX;
       const relZ = target.z - this.focalZ;
@@ -330,5 +411,6 @@ export class CityView {
     this.solid.destroy();
     this.walking.destroy();
     this.falling.destroy();
+    this.hintMaterial.destroy();
   }
 }

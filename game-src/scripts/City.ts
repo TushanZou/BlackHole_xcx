@@ -1,4 +1,6 @@
 import type { Kind, Spawn } from './World';
+import { MAP_FEATURES, paintMapFeature } from './MapFeatures';
+import { interactionLot, paintInteractionLot } from './MapInteractions';
 
 const pi = Math.PI;
 const palette = [0xEF7960, 0xEABC62, 0x5C98BF, 0xF1EFE2, 0x72B1A1, 0xB889AA];
@@ -15,6 +17,7 @@ export function modelTint(kind: Kind, tint: number) {
 }
 
 const CITY_HALF = 100;
+export const TOWN_LANDMARK = { x: 14, z: -38.5, accent: 0xF4C171 };
 const ROAD_SEGMENTS = [[-96,-76],[-72,-53],[-49,-30],[-22,-6],[6,22],[30,49],[53,72],[76,96]] as const;
 const ROADS = [-26,0,26].map(center => ({
   center, width: center === 0 ? 10 : 6,
@@ -253,8 +256,21 @@ export function createSpawns(): Spawn[] {
   for (const lot of LOTS) {
     if (lot.district === 'starter') continue;
     const { x, z, variant } = lot;
+    if (x === MAP_FEATURES.town.x && z === MAP_FEATURES.town.z) {
+      spawns.push(...MAP_FEATURES.town.spawns);
+      continue;
+    }
     const at = (kind: Kind, dx: number, dz: number, color = 0, yaw = 0) =>
       place(kind, x + dx, z + dz, color, yaw);
+    if (x === TOWN_LANDMARK.x && z === TOWN_LANDMARK.z) {
+      at('clockExchange',0,0);
+      for (const side of [-1,1]) {
+        at('planter',side*7.35,6.8,1);
+        at('lamp',side*7.8,-6.9);
+        at('bench',side*7.54,2.1,0,side*pi/2);
+      }
+      continue;
+    }
     if (lot.district === 'housing') {
       at('apartment', -3.4, -3.5, variant);
       at('apartment', 3.35, -3.5, (variant+1)%6);
@@ -301,7 +317,8 @@ export function createSpawns(): Spawn[] {
       move('person', x - 5.15, z + .2, 10.3, pi/2, .59, 1.9);
       move('person', x + .4, z - 5, 10, 0, .61, 4.7);
     } else if (lot.district === 'plaza') {
-      at('fountain', 0, 0);
+      const [poolX,poolZ] = interactionLot('town');
+      if (x !== poolX || z !== poolZ) at('fountain', 0, 0);
       at('monument', 0, -4.7);
       at('stall', 5.25, 4.3, 1);
       at('picnicTable', -4.60, 4.71);
@@ -466,7 +483,9 @@ export function groundGeometry() {
       g.plane(x, -.006, z, width, length, curb);
       g.plane(x, -.002, z, width-.26, length-.26, 0xDBCDB9);
     }
-    if (district === 'starter') {
+    if (x === MAP_FEATURES.town.x && z === MAP_FEATURES.town.z) {
+      paintMapFeature(g,'town');
+    } else if (district === 'starter') {
       g.plane(x, .001, z, width-3.1, length-3.1, 0xCFAD91);
       for (let i=-6; i<=6; i+=3) {
         g.plane(x+i, .004, z, .036, length-.46, 0xC0AA98);
@@ -599,13 +618,39 @@ export function groundGeometry() {
   g.plane(-19.7,.010,2.95,6.45,.085,0xF5C57B);
   g.plane(-14.4,.010,10.55,7.8,5.4,0xC8A98C);
   for (let i=0; i<10; i++) g.plane(-18.05+i*.79,.012,10.55,.03,5.35,0xBE9B80);
+  const {x,z,accent} = TOWN_LANDMARK;
+  g.plane(x,.014,z,17.6,17.8,0xDECCAE);
+  g.disk(x,.015,z,8.3,0xA68068,28);
+  g.disk(x,.016,z,7.93,accent,28);
+  g.disk(x,.017,z,7.67,0xEEE0C5,28);
+  paintInteractionLot(g,'town');
   return g.data;
 }
 
 export function modelGeometry(kind: Kind, tint: number) {
   const g = new Geometry();
   const color = palette[tint];
-  if (kind === 'parcel') {
+  if (kind === 'clockExchange') {
+    g.box(0,0,0,11.8,.6,9.5,0xA18169);
+    g.box(0,.6,0,10.9,3.4,8.7,0xD29B76);
+    g.box(0,4,0,11.1,.52,8.9,0xF2D2A0);
+    g.box(0,4.52,-.48,5.4,7.64,5.6,0xBC795F);
+    g.box(0,12.16,-.48,6.45,3.08,6.35,0xEFC48A);
+    g.box(0,15.24,-.48,6.82,.68,6.63,0x7A5349);
+    g.gableRoof(0,15.92,-.48,6.7,2.26,6.53,0xAA553F);
+    for (const x of [-4,0,4]) g.box(x,.7,4.36,1.33,2.45,.095,0x647D80,GLASS);
+    const dial = [];
+    for (let i=0; i<16; i++) {
+      const angle = i*pi/8;
+      dial.push(Math.cos(angle)*1.22,13.73+Math.sin(angle)*1.22,2.72);
+    }
+    g.face(dial,0xFFF1CC);
+    g.box(0,13.63,2.74,.13,.91,.055,0x664D49);
+    g.box(.31,13.63,2.75,.69,.13,.055,0x664D49);
+    g.box(3.228,12.57,-.48,.08,2.32,2.32,0xFFF1CC);
+    g.box(3.28,13.65,-.48,.046,.90,.13,0x664D49);
+    g.box(3.29,13.65,-.13,.046,.13,.75,0x664D49);
+  } else if (kind === 'parcel') {
     g.box(0,0,0,.47,.265,.39,tint % 2 ? 0xBB986F : 0xD0A778);
     g.box(0,.265,0,.073,.005,.39,0xEDD0A1);
     g.box(.125,.265,.058,.108,.005,.073,0xF4E8CE);

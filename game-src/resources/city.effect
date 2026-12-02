@@ -29,6 +29,46 @@ CCEffect %{
           blendDstAlpha: one_minus_src_alpha
       properties:
         hole: { value: [0, 0, 0.75, 0] }
+  - name: edible-outline
+    passes:
+    - vert: outline-vs:vert
+      frag: outline-fs:frag
+      rasterizerState:
+        cullMode: front
+      depthStencilState:
+        depthTest: true
+        depthWrite: false
+      blendState:
+        targets:
+        - blend: true
+          blendSrc: src_alpha
+          blendDst: one_minus_src_alpha
+      properties:
+        hintColor: { value: [1.0, 0.86, 0.44, 1.0] }
+}%
+
+CCProgram outline-vs %{
+  precision highp float;
+  #include <builtin/uniforms/cc-global>
+  #include <legacy/decode-base>
+  #include <legacy/local-batch>
+
+  vec4 vert () {
+    mat4 worldMatrix;
+    CCGetWorldMatrix(worldMatrix);
+    return cc_matViewProj * worldMatrix * vec4(a_position, 1.0);
+  }
+}%
+
+CCProgram outline-fs %{
+  precision highp float;
+  uniform Outline {
+    vec4 hintColor;
+  };
+
+  vec4 frag () {
+    return hintColor;
+  }
 }%
 
 CCProgram city-vs %{
