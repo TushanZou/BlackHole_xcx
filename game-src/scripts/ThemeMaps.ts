@@ -226,11 +226,11 @@ const SIGNATURES: Record<ThemeId, readonly [string,SceneryShape,number,number,nu
 
 export const THEME_CELL = 28;
 export const WATER_LEVEL = .009;
-export const LAKE_RADII = [13.4, 12.6] as const;
-export const SALT_LAKE_RADII = [12.85, 12.8] as const;
+const LAKE_RADII = [13.4, 12.6] as const;
+const DESERT_LAKE_RADII = [13.1, 11.8] as const;
 export const ISLAND_RADII = [14.7, 13.5] as const;
 export const POND_OFFSET = 4;
-export const POND_RADII = [5.4, 9.1] as const;
+const POND_RADII = [5.4, 9.1] as const;
 export const LAKE_CHANNEL_WIDTH = 16;
 
 export function patchOutline(x: number, z: number, width: number, length: number, seed: number): Point[] {
@@ -247,11 +247,55 @@ export function ribbonOutline([ax,az]: Point, [bx,bz]: Point, width: number): Po
   return [[ax-x,az-z],[ax+x,az+z],[bx+x,bz+z],[bx-x,bz-z]];
 }
 
+function basinOutline(width: number, length: number, seed: number): Point[] {
+  const tilt = Math.sin(seed*.93)*.48, cos = Math.cos(tilt), sin = Math.sin(tilt);
+  return Array.from({ length: 40 }, (_, i) => {
+    const theta = i*Math.PI/20;
+    const radius = 1 + .11*Math.sin(theta*2+seed) + .07*Math.sin(theta*3-seed*.6) + .035*Math.cos(theta*5+seed);
+    const x = Math.cos(theta)*width*radius, z = -Math.sin(theta)*length*radius;
+    return [x*cos-z*sin,x*sin+z*cos];
+  });
+}
+
 export function lakeOutline(x: number, z: number, seed: number, desert: boolean): Point[] {
-  const [w,l] = desert ? SALT_LAKE_RADII : LAKE_RADII;
-  const edge = THEME_CELL/2-.2;
-  return patchOutline(x,z,w,l,seed+(desert ? .65 : 0)).map(([px,pz]) =>
-    [Math.max(x-edge,Math.min(x+edge,px)),Math.max(z-edge,Math.min(z+edge,pz))]);
+  const [w,l] = desert ? DESERT_LAKE_RADII : LAKE_RADII;
+  const outline = basinOutline(w,l,seed+(desert ? .65 : 0));
+  // Fit the whole contour into the tile without flattening individual shoreline vertices.
+  const extent = Math.max(...outline.flatMap(([px,pz]) => [Math.abs(px),Math.abs(pz)]));
+  const scale = Math.min(1,(THEME_CELL/2-.25)/extent);
+  return outline.map(([px,pz]) => [x+px*scale,z+pz*scale]);
+}
+
+export function pondOutline(x: number, z: number, seed: number, bank = 0): Point[] {
+  return basinOutline(POND_RADII[0]+bank,POND_RADII[1]+bank,seed)
+    .map(([px,pz]) => [x+POND_OFFSET+px,z+pz]);
+}
+
+export const isSaltLake = (row: number, col: number) => row >= 5 && col >= 5;
+
+export function lakeJoins(theme: ThemeMap, row: number, col: number, bank = 0): Point[][] {
+  const x = (col-3)*THEME_CELL, z = (row-3)*THEME_CELL;
+  const joins: Point[][] = [];
+  for (const [dc,dr] of [[1,0],[0,1]]) {
+    if (theme.rows[row+dr]?.[col+dc] !== '~') continue;
+    if (theme.id === 'desert' && isSaltLake(row,col) !== isSaltLake(row+dr,col+dc)) continue;
+    const seed = (row*7+col)*1.73 + dr*.57;
+    const sides = Array.from({ length: 13 }, (_, i) => {
+      const t = i/12;
+      const belly = Math.sin(t*Math.PI);
+      const offset = belly*(Math.sin(seed)*2.1+.65*Math.sin(t*2*Math.PI));
+      const half = 2.1 + belly*(4.3+.9*Math.sin(seed+t*4)) + bank;
+      const px = x + dc*THEME_CELL*t + dr*offset;
+      const pz = z + dr*THEME_CELL*t - dc*offset;
+      const right: Point = [px+dr*half,pz-dc*half];
+      const left: Point = [px-dr*half,pz+dc*half];
+      return [right,left] as const;
+    });
+    for (let i=1; i<sides.length; i++) {
+      joins.push([sides[i-1][0],sides[i-1][1],sides[i][1],sides[i][0]]);
+    }
+  }
+  return joins;
 }
 
 export const FARM_CREEK: readonly Point[] = [[-38,-100],[-43,-75],[-41,-56],[-47,-36],[-39,-17],
@@ -657,14 +701,13 @@ export function themeShoreline(theme: ThemeMap) {
         if (theme.id === 'space') continue; // Lunar craters are dry terrain.
         const desert = theme.id === 'desert';
         add(lakeOutline(x,z,seed,desert));
-        if (!desert && cells[col+1] === '~') add(ribbonOutline([x,z],[x+THEME_CELL,z],LAKE_CHANNEL_WIDTH));
-        if (!desert && theme.rows[row+1]?.[col] === '~') add(ribbonOutline([x,z],[x,z+THEME_CELL],LAKE_CHANNEL_WIDTH));
+        lakeJoins(theme,row,col).forEach(add);
         continue;
       }
       if (theme.id === 'pirate') islands.set(row*7+col,patchOutline(x,z,ISLAND_RADII[0],ISLAND_RADII[1],seed));
       if (theme.id === 'farm' && Object.values(FARM_YARDS).some(([px,pz]) => x === px && z === pz)) continue;
       const { layout } = districtAt(theme,col,row);
-      if (layout === 'fishPonds') add(patchOutline(x+POND_OFFSET,z,POND_RADII[0],POND_RADII[1],seed));
+      if (layout === 'fishPonds') add(pondOutline(x,z,seed));
       if (theme.id === 'desert' && layout === 'garden') rectangle(x+2.2,z,1.1,25);
     }
   }

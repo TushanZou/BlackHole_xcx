@@ -23,7 +23,7 @@ const { CityStressTest, MotionProbe } = require('../game-src/scripts/Performance
 const { MAP_FEATURES } = require('../game-src/scripts/MapFeatures.ts');
 const { createMapWorld } = require('../game-src/scripts/MapPopulation.ts');
 const { mapInteractions } = require('../game-src/scripts/MapInteractions.ts');
-const { MAP_CHOICES, THEMES, THEME_CELL, districtAt, mapScoreKey, requiresDryFoundation,
+const { MAP_CHOICES, THEMES, THEME_CELL, districtAt, lakeJoins, lakeOutline, mapScoreKey, requiresDryFoundation,
   themeShoreline, themeSpawns } = require('../game-src/scripts/ThemeMaps.ts');
 const { themeGround, sceneryGeometry } = require('../game-src/scripts/ThemeGeometry.ts');
 resolveGeometry.deregister();
@@ -529,6 +529,29 @@ test('land buildings, trees and shore props keep their whole footprint clear of 
         `${theme.name} ${form.label} at ${spawn.x}, ${spawn.z}`);
     }
   }
+});
+
+test('lake shorelines stay inside their tiles and neighboring basins meet through tapered channels', () => {
+  for (const theme of THEMES.filter(theme => theme.id !== 'space')) {
+    for (const [row, cells] of theme.rows.entries()) {
+      for (const [col, tile] of [...cells].entries()) {
+        if (tile !== '~') continue;
+        const x = (col-3)*THEME_CELL, z = (row-3)*THEME_CELL;
+        const outline = lakeOutline(x,z,row*3.1+col*1.7,theme.id === 'desert');
+        for (const [i,[px,pz]] of outline.entries()) {
+          const [qx,qz] = outline[(i+1)%outline.length];
+          assert.ok(Math.max(Math.abs(px-x),Math.abs(pz-z)) < THEME_CELL/2,theme.name);
+          assert.ok(Math.hypot(px-qx,pz-qz) < 4,theme.name);
+        }
+      }
+    }
+  }
+  const desert = THEMES.find(theme => theme.id === 'desert');
+  const saltLake = lakeJoins(desert,5,5);
+  assert.ok(saltLake.length > 4);
+  const widths = saltLake.map(([[x,z],[px,pz]]) => Math.hypot(x-px,z-pz));
+  assert.ok(Math.max(...widths) - Math.min(...widths) > 5);
+  assert.equal(themeShoreline(desert)(70,56,0,0),false);
 });
 
 test('rendered lakes and channels cover land decoration with bridge decks above the water', () => {
