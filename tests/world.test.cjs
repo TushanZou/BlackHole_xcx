@@ -23,7 +23,8 @@ const { CityStressTest, MotionProbe } = require('../game-src/scripts/Performance
 const { MAP_FEATURES } = require('../game-src/scripts/MapFeatures.ts');
 const { createMapWorld } = require('../game-src/scripts/MapPopulation.ts');
 const { mapInteractions } = require('../game-src/scripts/MapInteractions.ts');
-const { MAP_CHOICES, THEMES, THEME_CELL, districtAt, mapScoreKey, themeSpawns } = require('../game-src/scripts/ThemeMaps.ts');
+const { MAP_CHOICES, THEMES, THEME_CELL, districtAt, lakeJoins, lakeOutline, mapScoreKey, requiresDryFoundation,
+  themeShoreline, themeSpawns } = require('../game-src/scripts/ThemeMaps.ts');
 const { themeGround, sceneryGeometry } = require('../game-src/scripts/ThemeGeometry.ts');
 resolveGeometry.deregister();
 
@@ -511,6 +512,77 @@ test('every compact map keeps objects, travel paths and mechanisms inside the pl
     assert.deepEqual([world.x,world.z],[LIMIT,LIMIT],map.name);
     world.step(dt,-3*LIMIT,-3*LIMIT);
     assert.deepEqual([world.x,world.z],[-LIMIT,-LIMIT],map.name);
+  }
+});
+
+test('land buildings, trees and shore props keep their whole footprint clear of water', () => {
+  for (const theme of THEMES) {
+    const dryFoundation = themeShoreline(theme);
+    const { world } = createMapWorld(theme.id);
+    for (const target of world.targets) {
+      const { spawn, form } = target;
+      if (spawn.decorative || target.route || !requiresDryFoundation(spawn.scenery)) continue;
+      const cos = Math.abs(Math.cos(spawn.yaw)), sin = Math.abs(Math.sin(spawn.yaw));
+      const hw = (form.width*cos+form.length*sin)/(2*MAP_SCALE);
+      const hl = (form.width*sin+form.length*cos)/(2*MAP_SCALE);
+      assert.ok(dryFoundation(spawn.x/MAP_SCALE,spawn.z/MAP_SCALE,hw,hl),
+        `${theme.name} ${form.label} at ${spawn.x}, ${spawn.z}`);
+    }
+  }
+});
+
+test('lake shorelines stay inside their tiles and neighboring basins meet through tapered channels', () => {
+  for (const theme of THEMES.filter(theme => theme.id !== 'space')) {
+    for (const [row, cells] of theme.rows.entries()) {
+      for (const [col, tile] of [...cells].entries()) {
+        if (tile !== '~') continue;
+        const x = (col-3)*THEME_CELL, z = (row-3)*THEME_CELL;
+        const outline = lakeOutline(x,z,row*3.1+col*1.7,theme.id === 'desert');
+        for (const [i,[px,pz]] of outline.entries()) {
+          const [qx,qz] = outline[(i+1)%outline.length];
+          assert.ok(Math.max(Math.abs(px-x),Math.abs(pz-z)) < THEME_CELL/2,theme.name);
+          assert.ok(Math.hypot(px-qx,pz-qz) < 4,theme.name);
+        }
+      }
+    }
+  }
+  const desert = THEMES.find(theme => theme.id === 'desert');
+  const saltLake = lakeJoins(desert,5,5);
+  assert.ok(saltLake.length > 4);
+  const widths = saltLake.map(([[x,z],[px,pz]]) => Math.hypot(x-px,z-pz));
+  assert.ok(Math.max(...widths) - Math.min(...widths) > 5);
+  assert.equal(themeShoreline(desert)(70,56,0,0),false);
+});
+
+test('rendered lakes and channels cover land decoration with bridge decks above the water', () => {
+  function surfaceAt({positions,indices,colors}, x, z) {
+    let top = -Infinity, color;
+    for (let i=0; i<indices.length; i+=3) {
+      const vertices = indices.slice(i,i+3).map(index => positions.slice(index*3,index*3+3));
+      const height = vertices[0][1];
+      if (height < top) continue;
+      const sides = vertices.map(([ax,,az],j) => {
+        const [bx,,bz] = vertices[(j+1)%3];
+        return (bx-ax)*(z-az) - (bz-az)*(x-ax);
+      });
+      if (!sides.every(side => side >= 0) && !sides.every(side => side <= 0)) continue;
+      top = height;
+      const rgb = colors.slice(indices[i]*4,indices[i]*4+3).map(value => Math.round(value*255));
+      color = rgb[0]*0x10000 + rgb[1]*0x100 + rgb[2];
+    }
+    return color;
+  }
+
+  const checks = [
+    ['grassland',2,-82,theme => theme.terrain],
+    ['forest',-78,63,() => 0x6CABA5],
+    ['snow',34,89,theme => theme.landform.bed],
+    ['cyberpunk',70,69,() => 0x345D6A],
+    ['cyberpunk',70,56,() => 0x596777],
+  ];
+  for (const [id,x,z,expected] of checks) {
+    const theme = THEMES.find(theme => theme.id === id);
+    assert.equal(surfaceAt(themeGround(theme),x*MAP_SCALE,z*MAP_SCALE),expected(theme),`${id} ${x},${z}`);
   }
 });
 

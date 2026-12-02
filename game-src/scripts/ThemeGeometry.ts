@@ -1,7 +1,9 @@
 import { Geometry } from './City';
 import { CYBER_CANAL, CYBER_RAIL_LINES, CYBER_STREET_PAINT, DESERT_CANYON,
   DESERT_GORGE_WIDTH, DESERT_STREET_PAINT, FARM_CREEK, FARM_CREEK_WIDTH, FARM_STREET_PAINT,
-  FARM_DELIVERY_ROUTE, FARM_DELIVERY_WIDTH, FARM_YARDS, RAIL_DECK, THEME_CELL, THEMES, districtAt } from './ThemeMaps';
+  FARM_DELIVERY_ROUTE, FARM_DELIVERY_WIDTH, FARM_YARDS, RAIL_DECK, THEME_CELL, THEMES, WATER_LEVEL,
+  ISLAND_RADII, POND_OFFSET, LAKE_CHANNEL_WIDTH,
+  districtAt, isSaltLake, lakeJoins, lakeOutline, patchOutline, pondOutline, ribbonOutline } from './ThemeMaps';
 import type { ThemeMap } from './ThemeMaps';
 import type { Scenery } from './World';
 import { GROUND_SPAN, MAP_SCALE } from './World';
@@ -15,21 +17,22 @@ function blendColor(from: number, to: number, weight: number) {
   return mix(16) << 16 | mix(8) << 8 | mix(0);
 }
 
+function fillOutline(g: Geometry, outline: readonly Point[], y: number, color: number) {
+  g.face(outline.flatMap(([x,z]) => [x,y,z]),color);
+}
+
+function fillBasin(g: Geometry, center: Point, outline: readonly Point[], y: number, color: number) {
+  for (let i=0; i<outline.length; i++) {
+    fillOutline(g,[center,outline[i],outline[(i+1)%outline.length]],y,color);
+  }
+}
+
 function ribbon(g: Geometry, a: Point, b: Point, y: number, width: number, color: number) {
-  const [ax, az] = a, [bx, bz] = b;
-  const length = Math.hypot(bx-ax, bz-az);
-  const x = (az-bz) * width / (2*length), z = (bx-ax) * width / (2*length);
-  g.face([ax-x,y,az-z, ax+x,y,az+z, bx+x,y,bz+z, bx-x,y,bz-z], color);
+  fillOutline(g,ribbonOutline(a,b,width),y,color);
 }
 
 function patch(g: Geometry, x: number, z: number, y: number, width: number, length: number, color: number, seed: number) {
-  const points: number[] = [];
-  for (let i=0; i<16; i++) {
-    const angle = i * Math.PI / 8;
-    const edge = 1 + Math.sin(angle*3 + seed) * .09 + Math.sin(angle*5 - seed) * .06;
-    points.push(x+Math.cos(angle)*width*edge, y, z-Math.sin(angle)*length*edge);
-  }
-  g.face(points, color);
+  fillOutline(g,patchOutline(x,z,width,length,seed),y,color);
 }
 
 function farmYardGround(g: Geometry, x: number, z: number) {
@@ -83,25 +86,34 @@ export function themeGround(theme: ThemeMap) {
       const seed = row*3.1 + col*1.7;
       if (tile === '~') {
         if (desert) {
-          const salt = row >= 5 && col >= 5;
+          const salt = isSaltLake(row,col);
           const basin = salt ? 0xC1C8CE : 0x46988D;
           const bed = salt ? 0xE5DDDB : 0x8FC296;
-          if (cells[col+1] === '~') ribbon(g,[x,z],[x+THEME_CELL,z],.001,22,bed);
-          if (theme.rows[row+1]?.[col] === '~') ribbon(g,[x,z],[x,z+THEME_CELL],.001,22,bed);
-          patch(g,x,z,.002,salt ? 17.4 : 16.3,15.8,bed,seed);
-          patch(g,x,z,.003,12.85,12.8,basin,seed+.65);
+          const outline = lakeOutline(x,z,seed,true);
+          const bank = salt ? 1.3 : 1.22;
+          const shore: Point[] = outline.map(([px,pz]) => [x+(px-x)*bank,z+(pz-z)*bank]);
+          for (const join of lakeJoins(theme,row,col,3)) fillOutline(g,join,.001,bed);
+          fillBasin(g,[x,z],shore,.002,bed);
+          for (const join of lakeJoins(theme,row,col)) fillOutline(g,join,WATER_LEVEL-.0002,basin);
+          fillBasin(g,[x,z],outline,WATER_LEVEL,basin);
           for (const side of [-1,0,1]) {
-            ribbon(g,[x-8,z+side*4],[x-2,z+side*4+1.5],.004,side ? .21 : .53,salt ? 0xF1EDE6 : 0x85C4AD);
-            ribbon(g,[x+2,z+side*4-2.7],[x+7,z+side*4-1.9],.0042,.23,salt ? 0xDBD7DE : 0x6FB7A6);
+            ribbon(g,[x-8,z+side*4],[x-2,z+side*4+1.5],WATER_LEVEL+.0001,side ? .21 : .53,salt ? 0xF1EDE6 : 0x85C4AD);
+            ribbon(g,[x+2,z+side*4-2.7],[x+7,z+side*4-1.9],WATER_LEVEL+.0002,.23,salt ? 0xDBD7DE : 0x6FB7A6);
           }
           continue;
         }
-        patch(g,x,z,.001,15.2,14.4,theme.terrain,seed);
-        if (cells[col+1] === '~') ribbon(g,[x,z],[x+THEME_CELL,z],.0007,16,theme.terrain);
-        if (theme.rows[row+1]?.[col] === '~') ribbon(g,[x,z],[x,z+THEME_CELL],.0008,16,theme.terrain);
+        const level = theme.id === 'space' ? .001 : WATER_LEVEL;
+        if (theme.id === 'space') {
+          patch(g,x,z,level,15.2,14.4,theme.terrain,seed);
+          if (cells[col+1] === '~') ribbon(g,[x,z],[x+THEME_CELL,z],level-.0003,LAKE_CHANNEL_WIDTH,theme.terrain);
+          if (theme.rows[row+1]?.[col] === '~') ribbon(g,[x,z],[x,z+THEME_CELL],level-.0002,LAKE_CHANNEL_WIDTH,theme.terrain);
+        } else {
+          for (const join of lakeJoins(theme,row,col)) fillOutline(g,join,level-.0002,theme.terrain);
+          fillBasin(g,[x,z],lakeOutline(x,z,seed,false),level,theme.terrain);
+        }
         const trace = theme.id === 'volcano' ? 0xFFB06C : theme.id === 'space' ? 0x64697D : theme.sky;
         for (let j=-1; j<=1; j++) {
-          g.plane(x+j*4.1,.004,z+j*2.7,3.9+j*.7,.21,trace);
+          g.plane(x+j*4.1,theme.id === 'space' ? .004 : level+.0004,z+j*2.7,3.9+j*.7,.21,trace);
         }
         continue;
       }
@@ -110,12 +122,14 @@ export function themeGround(theme: ThemeMap) {
       const hub = col === centerCol && row === centerRow;
       const pavingTrim = cyber || theme.landform ? blendColor(floor,accent,.57) : theme.path;
       if (theme.id === 'pirate') {
-        patch(g,x,z,.002,14.7,13.5,0xEAD7A5,seed);
+        patch(g,x,z,.002,ISLAND_RADII[0],ISLAND_RADII[1],0xEAD7A5,seed);
         patch(g,x,z,.003,12.9,11.85,floor,seed);
       } else if (cyber) {
         const slab = blendColor(floor,main,(row+col)%2 ? .18 : .34);
         g.plane(x,.001,z,26.2,25.8,slab);
         for (const side of [-1,1]) g.plane(x+side*12.45,.002,z,1.15,25.3,blendColor(slab,accent,.21));
+      } else if (farm && layout === 'fishPonds') {
+        patch(g,x,z,.001,13.5,12.9,blendColor(theme.ground,0xA6A478,.32),seed);
       } else if (farm || theme.id === 'space') {
         g.plane(x,.001,z,THEME_CELL,THEME_CELL,farm ? blendColor(floor,main,(row+col)%2 ? .1 : .22) : floor);
       } else {
@@ -260,7 +274,7 @@ export function themeGround(theme: ThemeMap) {
         break;
       case 'canal':
         for (const dz of [-7,5]) {
-          g.plane(x,.0062,z+dz,24,6.9,0x3E7067);
+          g.plane(x,.0062,z+dz,24,6.9,blendColor(floor,theme.ground,.5));
           for (const dx of [-9,-4.5,0,4.5,9]) g.plane(x+dx,.007,z+dz,.20,6.6,0xD5A570);
         }
         break;
@@ -284,7 +298,7 @@ export function themeGround(theme: ThemeMap) {
             g.plane(x+dx,.006,z+dz,6.9,9.9,desert ? 0xEDE5DA : 0xD5B16F);
             const pale = (row + col + dx/8 + dz/6)%2;
             const brine = desert ? (pale ? 0xBFC5D0 : 0xD3B9C1) : (pale ? 0xAC8D51 : 0xAA8061);
-            g.plane(x+dx,.0065,z+dz,5.9,8.4,brine);
+            patch(g,x+dx,z+dz,.0065,2.7,3.85,brine,seed+dx*.23+dz*.17);
           }
         }
         g.plane(x,.007,z,23.0,1.35,0xCABBA8);
@@ -304,37 +318,38 @@ export function themeGround(theme: ThemeMap) {
         g.plane(x,.0074,z,4.1,23.2,0xE5C19B);
         break;
       case 'fishPonds':
-        patch(g,x+3.5,z,.0056,7.7,11.5,0xA1BD9B,seed);
-        patch(g,x+3.3,z,.0061,6.6,10.1,0x6CABA5,seed);
-        for (const dz of [-6,0,6]) g.plane(x+4.45,.007,z+dz,4.1,.20,0xA6CEC1);
-        g.plane(x-4.1,.0072,z,1.9,25.5,0xD0BB90);
+        fillBasin(g,[x+POND_OFFSET,z],pondOutline(x,z,seed,1.15),WATER_LEVEL-.0001,0xA1BD9B);
+        fillBasin(g,[x+POND_OFFSET,z],pondOutline(x,z,seed),WATER_LEVEL,0x6CABA5);
+        for (const dz of [-6,0,6]) g.plane(x+4.45,WATER_LEVEL+.0001,z+dz,4.1,.20,0xA6CEC1);
+        g.plane(x-4.1,WATER_LEVEL+.0002,z,1.9,25.5,0xD0BB90);
         break;
       }
     }
   }
   if (theme.landform) {
     const { path, width, surface, edge, bed, trim } = theme.landform;
+    const level = surface === 'moonway' ? .0083 : WATER_LEVEL+.00055;
     for (let i=1; i<path.length; i++) {
       const a = path[i-1], b = path[i];
-      ribbon(g,a,b,.0081,width+2.7,edge);
-      ribbon(g,a,b,.0083,width,bed);
-      g.disk(a[0],.00814,a[1],width*.5+1.35,edge,14);
-      g.disk(a[0],.00835,a[1],width*.5,bed,14);
+      ribbon(g,a,b,level-.0002,width+2.7,edge);
+      ribbon(g,a,b,level,width,bed);
+      g.disk(a[0],level-.00016,a[1],width*.5+1.35,edge,14);
+      g.disk(a[0],level+.00005,a[1],width*.5,bed,14);
       const length = Math.hypot(b[0]-a[0],b[1]-a[1]);
       const dx = (b[0]-a[0])/length, dz = (b[1]-a[1])/length;
       for (let s=2.7; s<length-1.4; s+=surface === 'reef' ? 5.5 : 4.8) {
         const x = a[0]+dx*s, z = a[1]+dz*s;
         const reach = surface === 'glacier' ? width*.32 : width*.20;
         if (surface === 'moonway' || surface === 'lava') {
-          ribbon(g,[x-dx,z-dz],[x+dx,z+dz],.00855,.25,trim);
+          ribbon(g,[x-dx,z-dz],[x+dx,z+dz],level+.00025,.25,trim);
         } else {
-          ribbon(g,[x-dz*reach,z+dx*reach],[x+dz*reach+dx*.75,z-dx*reach+dz*.75],.00855,.16,trim);
+          ribbon(g,[x-dz*reach,z+dx*reach],[x+dz*reach+dx*.75,z-dx*reach+dz*.75],level+.00025,.16,trim);
         }
       }
     }
     const [x,z] = path[path.length-1];
-    g.disk(x,.00814,z,width*.5+1.35,edge,14);
-    g.disk(x,.00835,z,width*.5,bed,14);
+    g.disk(x,level-.00016,z,width*.5+1.35,edge,14);
+    g.disk(x,level+.00005,z,width*.5,bed,14);
   }
   for (const path of theme.paths) {
     const width = cyber ? 6.0 : theme.id === 'pirate' ? 3.8 : 2.55;
@@ -411,10 +426,10 @@ export function themeGround(theme: ThemeMap) {
   if (cyber) {
     const { x, from, to, width } = CYBER_CANAL;
     const middle = (from+to)*.5;
-    g.plane(x,.0082,middle,width+.9,to-from,0x263747);
-    g.plane(x,.0085,middle,width,to-from,0x345D6A);
-    for (const side of [-1,1]) g.plane(x+side*(width*.5+.15),.0088,middle,.18,to-from,0x6A9D9F);
-    for (let z=from+3; z<to-1; z+=3.6) g.plane(x+Math.sin(z)*.7,.009,z,1.7,.14,0x5A8F99);
+    g.plane(x,WATER_LEVEL+.0005,middle,width+.9,to-from,0x263747);
+    g.plane(x,WATER_LEVEL+.0006,middle,width,to-from,0x345D6A);
+    for (const side of [-1,1]) g.plane(x+side*(width*.5+.15),WATER_LEVEL+.0007,middle,.18,to-from,0x6A9D9F);
+    for (let z=from+3; z<to-1; z+=3.6) g.plane(x+Math.sin(z)*.7,WATER_LEVEL+.0008,z,1.7,.14,0x5A8F99);
     for (const z of [28,56,84]) {
       g.plane(x,.013,z,width+2,3.2,0x596777);
       for (const side of [-1,1]) g.plane(x,.014,z+side*1.45,width+2,.16,0xE8B980);
