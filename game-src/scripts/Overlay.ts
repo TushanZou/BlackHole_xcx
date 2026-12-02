@@ -3,7 +3,6 @@ import {
   SpriteFrame, UITransform, director, view,
 } from 'cc';
 import type { World } from './World';
-import { clamp, MAX_DIAMETER } from './World';
 import { MAP_CHOICES } from './ThemeMaps';
 
 const ink = new Color(24, 40, 44, 248);
@@ -12,7 +11,6 @@ const mint = new Color(172, 235, 200, 255);
 const dim = new Color(186, 201, 185, 255);
 const amber = new Color(248, 211, 147, 255);
 const overlayColor = new Color(20, 32, 37, 142);
-const trackColor = new Color(66, 88, 86);
 const uiLayer = Layers.Enum.UI_2D;
 const SCENE_PIXEL_BUDGET = 900_000;
 
@@ -71,7 +69,6 @@ export class Overlay {
   private readonly canvas: Canvas;
   private readonly camera: Camera;
   private readonly stats: Panel;
-  private readonly progress: Panel;
   private readonly notice: Panel;
   private readonly probeBadge: Panel;
   private readonly stressBadge: Panel;
@@ -81,8 +78,6 @@ export class Overlay {
   private readonly mapBadge: Panel;
   private readonly mapDialog: Panel;
   private readonly mapCards: Panel[];
-  private readonly track: Graphics;
-  private readonly gauge: Graphics;
   private sceneImage?: Sprite;
   private sceneFrame?: SpriteFrame;
   private sceneTexture?: RenderTexture;
@@ -92,8 +87,7 @@ export class Overlay {
   private width = 0;
   private height = 0;
   private edge = 0;
-  private barWidth = 0;
-  private lastPercent = -1;
+  private cardWidth = 0;
   private viewState = '';
   private probeStatus = '';
   private probeRows: string[] = [];
@@ -124,15 +118,6 @@ export class Overlay {
     this.canvas.cameraComponent = this.camera;
     this.canvas.alignCanvasWithScreen = true;
     this.stats = new Panel(root, '计时与分数');
-    this.progress = new Panel(root, '成长与尺寸');
-    const track = new Node('进度条背景');
-    track.layer = uiLayer;
-    this.progress.node.addChild(track);
-    this.track = track.addComponent(Graphics);
-    const fill = new Node('成长进度');
-    fill.layer = uiLayer;
-    this.progress.node.addChild(fill);
-    this.gauge = fill.addComponent(Graphics);
     this.notice = new Panel(root, '操作提示');
     this.probeBadge = new Panel(root, '卡顿诊断入口与提示');
     this.stressBadge = new Panel(root, '压力测试入口');
@@ -253,7 +238,7 @@ export class Overlay {
     this.sizeCityTarget(width, height);
     this.width = width;
     this.height = height;
-    const widthCard = Math.min(366, width - 32);
+    const widthCard = this.cardWidth = Math.min(366, width - 32);
     const capsule = (globalThis as typeof globalThis & {
       wx?: { getMenuButtonBoundingClientRect?: () => {bottom: number}; getWindowInfo?: () => {windowHeight: number} };
     }).wx;
@@ -263,17 +248,6 @@ export class Overlay {
         capsule.getMenuButtonBoundingClientRect().bottom * height / capsule.getWindowInfo().windowHeight + 8);
     }
     this.stats.place(0, height/2-this.edge-30, widthCard, 60);
-    this.progress.place(0, -height/2+65, widthCard, 61);
-    this.barWidth = widthCard - 32;
-    this.track.clear();
-    this.track.fillColor = trackColor;
-    this.track.roundRect(-this.barWidth/2, -16, this.barWidth, 5, 2.5);
-    this.track.fill();
-    this.gauge.clear();
-    this.gauge.fillColor = mint;
-    this.gauge.roundRect(0, -16, this.barWidth, 5, 2.5);
-    this.gauge.fill();
-    this.gauge.node.setPosition(-this.barWidth/2, 0, 0);
     this.notice.place(0, -height/2+126, Math.min(292,width-44), 34, ink, 14);
     this.probeBadge.place(-63, -height/2+170, 168, 38, ink, 14);
     this.stressBadge.place(88, -height/2+170, 116, 38, ink, 14);
@@ -287,25 +261,13 @@ export class Overlay {
 
   render(world: World, best: number, muted: boolean) {
     const relayout = this.layout();
-    const widthCard = this.barWidth + 32;
+    const widthCard = this.cardWidth;
     const seconds = Math.ceil(world.remaining);
     const clock = `${Math.floor(seconds/60)}:${(`0${seconds%60}`).slice(-2)}`;
     this.stats.label('scoreCaption','分数',-widthCard*.33,14,12,dim);
     this.stats.label('score',String(world.score),-widthCard*.33,-8,22,white,true);
     this.stats.label('clock',clock,0,0,25,seconds <= 10 ? amber : mint,true);
     this.stats.label('pause','暂停',widthCard*.35,0,15,white,true);
-    const next = world.nextMilestone;
-    const limit = next ? next.diameter : MAX_DIAMETER;
-    this.progress.label('diameter',`洞口 ${world.diameter.toFixed(1)} m`,-widthCard*.25,12,16,white,true);
-    const nextLabel = next ? `下一个 · ${next.label}`
-      : world.diameter < MAX_DIAMETER ? `最大 ${MAX_DIAMETER} m` : '已达最大尺寸';
-    this.progress.label('next',nextLabel,widthCard*.25,12,13,dim);
-    const percent = Math.round(clamp((world.diameter - 1.5)/(limit - 1.5),0,1) * this.barWidth);
-    if (relayout || percent !== this.lastPercent) {
-      this.lastPercent = percent;
-      this.gauge.node.active = percent >= 5;
-      if (percent >= 5) this.gauge.node.setScale(percent / this.barWidth, 1, 1);
-    }
     const overlay = world.phase === 'paused' || world.phase === 'results';
     const report = this.probeRows.length > 0;
     const picking = this.choosingMap;
@@ -332,15 +294,13 @@ export class Overlay {
       this.mapBadge.label('choose', '换地图 ›', 82, 0, 14, mint, true);
     }
     if (!overlay) this.viewState = '';
-    const journey = world.journeyNotice;
     const interaction = world.interactionNotice || world.interactionHint;
-    this.notice.node.active = !overlay && !picking && (!!interaction || !!journey ||
-      world.count === 0 || world.pulse > .39 || world.combo >= 3);
+    const unlocked = world.pulse > .39 && world.lastUnlocked;
+    const unlockNotice = unlocked ? `现在能吞 ${unlocked.label}` : '';
+    const dragNotice = world.count === 0 ? '按住并朝想去的方向拖动' : '';
+    const notice = interaction || world.journeyNotice || unlockNotice || dragNotice;
+    this.notice.node.active = !overlay && !picking && !!notice;
     if (this.notice.node.active) {
-      let notice = world.count === 0 ? '按住并朝想去的方向拖动' : `${world.combo} 连吞`;
-      if (world.pulse > .39 && world.lastUnlocked) notice = `现在能吞 ${world.lastUnlocked.label}`;
-      if (journey) notice = journey;
-      if (interaction) notice = interaction;
       this.notice.label('tip',notice,0,0,13,mint,true);
     }
     const phase = world.phase === 'paused' ? 'paused' : 'results';
@@ -390,15 +350,14 @@ export class Overlay {
       if (world.phase === 'results' && Math.abs(cy+95) < 22 && Math.abs(cx) < 65) return this.openMapPicker;
       return null;
     }
-    if (this.mapBadge.node.active && Math.abs(y - 217) < 22 && Math.abs(cx) < Math.min(this.barWidth+32,276)/2) {
+    if (this.mapBadge.node.active && Math.abs(y - 217) < 22 && Math.abs(cx) < Math.min(this.cardWidth,276)/2) {
       return this.openMapPicker;
     }
     if (world.phase === 'ready' && !this.probeStatus && Math.abs(y - 170) < 19) {
       if (Math.abs(cx + 63) < 84) return this.actions.probe;
       if (Math.abs(cx - 88) < 58) return this.actions.stress;
     }
-    const cardWidth = this.barWidth + 32;
-    if (y > this.height - this.edge - 60 && Math.abs(cx-cardWidth*.35)<35) return this.actions.pause;
+    if (y > this.height - this.edge - 60 && Math.abs(cx-this.cardWidth*.35)<35) return this.actions.pause;
     return null;
   }
 
