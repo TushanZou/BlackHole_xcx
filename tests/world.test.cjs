@@ -515,7 +515,7 @@ test('every compact map keeps objects, travel paths and mechanisms inside the pl
   }
 });
 
-test('land buildings keep their whole footprint clear of water, including on pirate islands', () => {
+test('land buildings, trees and shore props keep their whole footprint clear of water', () => {
   for (const theme of THEMES) {
     const dryFoundation = themeShoreline(theme);
     const { world } = createMapWorld(theme.id);

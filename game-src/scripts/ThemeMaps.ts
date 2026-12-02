@@ -594,12 +594,13 @@ type Bounds = readonly [minX: number, minZ: number, maxX: number, maxZ: number];
 
 const WATER_STRUCTURES = new Set<SceneryShape>(['ship','raft','bridge','waterwheel','fishPen','farmBridge',
   'desertBridge','aqueduct','railPier','railGuideway','railTrain','salvageTug']);
-const SMALL_BUILDINGS = new Set<SceneryShape>(['tent','hut','stall','dome','farmStand','farmhouse',
+const LAND_SCENERY = new Set<SceneryShape>(['tent','hut','stall','dome','farmStand','farmhouse',
   'tower','silo','pergola','packingShed','greenhouse','cottage','lodge','marketHall','hall','barn',
-  'shrine','factory','hangar','clinic','cornerStore','office','railStop']);
+  'shrine','factory','hangar','clinic','cornerStore','office','railStop','tree','pine','fruitTree',
+  'palm','cactus','mushroom','antenna','crate']);
 
 export function requiresDryFoundation(form: Scenery) {
-  return !WATER_STRUCTURES.has(form.shape) && (form.mass >= 26 || SMALL_BUILDINGS.has(form.shape));
+  return !WATER_STRUCTURES.has(form.shape) && (form.mass >= 26 || LAND_SCENERY.has(form.shape));
 }
 
 function inOutline(x: number, z: number, outline: readonly Point[]) {
