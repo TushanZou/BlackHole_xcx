@@ -719,13 +719,13 @@ test('feature vehicles can be intercepted and lunar deliveries follow the round 
   assert.ok(world.targets.every(target => !target.present && target.state === 'standing'));
 });
 
-test('two interactions on every map arm, perform, and reset through normal world updates', () => {
+test('map interactions arm, perform, and reset through normal world updates', () => {
   const names = new Set();
   for (const map of MAP_CHOICES) {
     const theme = THEMES.find(theme => theme.id === map.id);
     const spawns = theme ? themeSpawns(theme) : createSpawns();
     const interactions = mapInteractions(map.id,spawns);
-    assert.equal(interactions.length,2,map.name);
+    assert.equal(interactions.length,map.id === 'town' ? 3 : 2,map.name);
     for (const interaction of interactions) {
       names.add(interaction.name);
       const world = new World(spawns,theme?.milestones,interactions);
@@ -780,7 +780,67 @@ test('two interactions on every map arm, perform, and reset through normal world
       }),baseline,interaction.name);
     }
   }
-  assert.equal(names.size,22);
+  assert.equal(names.size,23);
+});
+
+test('the town loading gate blocks crossing until the starting-size hole swallows its lock', () => {
+  const spawns = createSpawns();
+  const interactions = mapInteractions('town',spawns);
+  const shortcut = interactions.find(interaction => interaction.barriers?.length);
+  const [gate, left] = shortcut.barriers;
+  const [lock] = shortcut.controls;
+  const world = new World(spawns,undefined,interactions);
+  const door = world.targets.find(target => target.spawn === gate);
+  const key = world.targets.find(target => target.spawn === lock);
+  const laneX = gate.x+1.25;
+
+  world.start();
+  [world.x,world.z] = [laneX,gate.z-2];
+  world.step(dt,0,4);
+  assert.ok(world.z < gate.z);
+  assert.equal(key.state,'standing');
+  [world.x,world.z] = [laneX,gate.z+2];
+  world.step(dt,0,-4);
+  assert.ok(world.z > gate.z);
+
+  // From the fenced-off side, the player can go around the end.
+  world.step(dt,0,1.5);
+  world.step(dt,left.x-left.scenery.width/2-1-world.x,0);
+  world.step(dt,0,-4);
+  assert.ok(world.z < gate.z);
+
+  world.time = ROUND_SECONDS-10;
+  [world.x,world.z] = [lock.x,lock.z-1];
+  assert.ok(world.interactionHint.includes('金色门锁'));
+  assert.ok(world.diameter >= key.form.diameter);
+  world.step(dt,0,.9);
+  for (let i = 0; i < 60 && key.state !== 'gone'; i++) world.step(dt);
+  assert.equal(key.state,'gone');
+  assert.equal(world.interactionNotice,shortcut.notice);
+  assert.equal(door.x,gate.x);
+  world.pause();
+  step(world,1);
+  assert.equal(door.x,gate.x);
+  world.resume();
+  step(world,.7);
+  assert.ok(door.x+door.form.width/2 < gate.x-gate.scenery.width/2);
+
+  [world.x,world.z] = [laneX,gate.z-2];
+  world.step(dt,0,4);
+  assert.ok(world.z > gate.z);
+  world.step(dt,0,-4);
+  assert.ok(world.z < gate.z);
+  [world.x,world.z] = [left.x,gate.z-2];
+  world.step(dt,0,4);
+  assert.ok(world.z < gate.z);
+
+  world.reset();
+  assert.equal(key.state,'standing');
+  assert.equal(door.x,gate.x);
+  world.start();
+  [world.x,world.z] = [laneX,gate.z-2];
+  world.step(dt,0,4);
+  assert.ok(world.z < gate.z);
 });
 
 test('ice stones can be intercepted mid-slide and vault rewards wait for the second key', () => {

@@ -102,6 +102,8 @@ export type InteractionStage = {
 export type MapInteraction = {
   name: string; x: number; z: number; accent: number; hint: string; notice: string;
   mode: 'any' | 'all' | 'hold'; controls: readonly Spawn[]; stages: readonly InteractionStage[]; deadline?: number;
+  // Thin, X-aligned panels that the hole's center cannot cross.
+  barriers?: readonly Spawn[];
 };
 
 type FallStyle = 'standard' | 'tower' | 'train' | 'theatre' | 'heavy';
@@ -354,6 +356,7 @@ export class World {
   private readonly interactions: { spec: MapInteraction; controls: Target[];
     stages: { spec: InteractionStage; target: Target }[]; fired: boolean; held: number; captured: number }[];
   private readonly controls = new Map<Target, { index: number; choice: number }>();
+  private readonly barriers: Target[];
   private readonly stages: { spec: InteractionStage; target: Target; at: number;
     origin?: readonly [x: number, y: number, z: number, pitch: number, yaw: number] }[] = [];
   private interactionMessage = '';
@@ -391,6 +394,7 @@ export class World {
         return {spec: stage,target};
       }),
     }));
+    this.barriers = interactions.flatMap(spec => spec.barriers?.map(bind) ?? []);
     this.targets = targets;
     this.hintSizes = [...new Set(this.targets.filter(target => !target.spawn.decorative)
       .map(target => target.form.diameter))].sort((a,b) => a-b);
@@ -537,8 +541,9 @@ export class World {
         }
         const lastX = this.x;
         const lastZ = this.z;
-        this.x = clamp(this.x + dx, -LIMIT, LIMIT);
-        this.z = clamp(this.z + dz, -LIMIT, LIMIT);
+        const nextX = clamp(this.x + dx, -LIMIT, LIMIT);
+        this.z = this.stopAtBarriers(nextX,clamp(this.z + dz, -LIMIT, LIMIT));
+        this.x = nextX;
         if (this.interactions.length) this.stepInteractions(dt);
         this.captureAlong(lastX, lastZ, dt);
       }
@@ -591,6 +596,28 @@ export class World {
   private showInteraction(message: string) {
     this.interactionMessage = message;
     this.interactionMessageUntil = this.visualTime+2.6;
+  }
+
+  private stopAtBarriers(nextX: number, nextZ: number) {
+    const dz = nextZ - this.z;
+    if (!dz || !this.barriers.length) return nextZ;
+    const direction = Math.sign(dz);
+    const dx = nextX - this.x;
+    let stopZ = nextZ;
+    for (const panel of this.barriers) {
+      if (!panel.present || panel.state !== 'standing') continue;
+      const center = (panel.z-this.z)/dz;
+      const entry = center - (panel.form.length*.5+.04)/Math.abs(dz);
+      if (center < 0 || entry > 1) continue;
+      const entryX = this.x + dx*Math.max(0,entry);
+      const innerX = this.x + dx*Math.min(1,center);
+      const halfWidth = panel.form.width*.5;
+      if (Math.min(entryX,innerX) > panel.x+halfWidth || Math.max(entryX,innerX) < panel.x-halfWidth) continue;
+      // Keep the parallel movement so a diagonal drag slides along the fence.
+      const edge = this.z + dz*Math.max(0,entry);
+      stopZ = direction > 0 ? Math.min(stopZ,edge) : Math.max(stopZ,edge);
+    }
+    return stopZ;
   }
 
   private queueInteraction(index: number, choice: number) {
