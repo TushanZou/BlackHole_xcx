@@ -177,7 +177,7 @@ namespace BlackHole
                     foreach (var target in moving)
                     {
                         if (target.State != TargetState.Standing || target.Scripted) continue;
-                        target.MoveOnRoute(target.Route.journey != null ? Time : visualTime);
+                        target.MoveOnRoute(target.HasJourney ? Time : visualTime);
                         Index(target);
                     }
                     double lastX = X, lastZ = Z;

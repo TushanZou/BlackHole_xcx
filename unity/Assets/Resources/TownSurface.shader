@@ -20,6 +20,7 @@ Shader "BlackHole/Town Surface"
 
             float4 _TownHole;
             float4 _TownEyeSlope;
+            float _TownMapLimit;
             half _Ground, _Drop, _Interior;
 
             struct Vertex
@@ -71,17 +72,18 @@ Shader "BlackHole/Town Surface"
                 half3 color = input.color;
                 if (_Ground > .5)
                 {
+                    if (_TownMapLimit > 0) clip(_TownMapLimit - max(abs(input.world.x), abs(input.world.z)));
                     float edge = length(delta) - radius;
                     clip(edge);
                     float aa = max(fwidth(edge), .002);
                     float rim = .026 + radius * .010;
                     half shadow = 1 - smoothstep(rim, rim + .085 + radius * .02, edge);
-                    half line = (1 - smoothstep(rim - aa, rim + aa, edge));
+                    half rimMask = (1 - smoothstep(rim - aa, rim + aa, edge));
                     half ripple = _TownHole.w * (1 - smoothstep(.02, .11, abs(edge - rim - .16)));
                     float2 tile = floor(input.world.xz * 34);
                     half grain = frac(dot(tile, float2(.2911, .3583)) + frac(dot(tile, float2(.0671, .1137))) * 5.73);
                     color *= (.974 + grain * .052) * (1 - shadow * .20);
-                    color = lerp(color, half3(.49, .85, .73), line * .82);
+                    color = lerp(color, half3(.49, .85, .73), rimMask * .82);
                     color = lerp(color, half3(.87, .96, .74), ripple * .35);
                 }
                 return half4(color, 1);

@@ -5,7 +5,7 @@ using UnityEngine.Rendering;
 
 namespace BlackHole
 {
-    internal sealed class TownView : IDisposable
+    public sealed class TownView : IDisposable
     {
         private readonly Camera camera;
         private readonly Vector3 eyeOffset;
@@ -18,8 +18,10 @@ namespace BlackHole
         private readonly List<Matrix4x4>[] fallingBatches;
         private readonly List<Matrix4x4> shadowBatch = new List<Matrix4x4>();
         private readonly Matrix4x4[] submission = new Matrix4x4[256];
+        private CommandBuffer overviewOpaque, overviewShadows;
         private static readonly int Hole = Shader.PropertyToID("_TownHole");
         private static readonly int EyeSlope = Shader.PropertyToID("_TownEyeSlope");
+        private static readonly int MapLimit = Shader.PropertyToID("_TownMapLimit");
 
         public TownView(Camera camera, TownData data)
         {
@@ -72,14 +74,20 @@ namespace BlackHole
             camera.transform.position = focus + eyeOffset;
             float zoom = startingZoom + ((float)world.Radius - .75f) * 1.82f;
             camera.orthographicSize = Mathf.Lerp(camera.orthographicSize, zoom, 1 - Mathf.Exp(-3.7f * dt));
+            DrawFrame(world, 0);
+        }
+
+        private void DrawFrame(TownWorld world, float mapLimit)
+        {
+            var focus = Point(world.X, 0, world.Z);
             Shader.SetGlobalVector(Hole, new Vector4(focus.x, focus.z, (float)world.Radius, (float)world.Impact));
             Shader.SetGlobalVector(EyeSlope, new Vector4(eyeOffset.x / eyeOffset.y, eyeOffset.z / eyeOffset.y, 0, 0));
-            int layer = camera.gameObject.layer;
-            Graphics.DrawMesh(ground, Matrix4x4.identity, terrain, layer, camera);
+            Shader.SetGlobalFloat(MapLimit, mapLimit);
+            DrawMesh(ground, terrain, Matrix4x4.identity, overviewOpaque);
             var bottom = focus - eyeOffset * (.47f / eyeOffset.y);
             float depthSpan = (float)world.Radius * 1.12f;
             var bottomMatrix = Matrix4x4.TRS(bottom, Quaternion.identity, new Vector3(depthSpan, 1, depthSpan));
-            Graphics.DrawMesh(quad, bottomMatrix, interior, layer, camera);
+            DrawMesh(quad, interior, bottomMatrix, overviewOpaque);
 
             GeometryUtility.CalculateFrustumPlanes(camera, frustum);
             shadowBatch.Clear();
@@ -111,10 +119,10 @@ namespace BlackHole
 
             for (int i = 0; i < meshes.Length; i++)
             {
-                Submit(meshes[i], surface, solidBatches[i]);
-                Submit(meshes[i], falling, fallingBatches[i]);
+                Submit(meshes[i], surface, solidBatches[i], overviewOpaque);
+                Submit(meshes[i], falling, fallingBatches[i], overviewOpaque);
             }
-            Submit(quad, shadow, shadowBatch);
+            Submit(quad, shadow, shadowBatch, overviewShadows);
         }
 
         private void QueueShadow(TownTarget target)
@@ -136,21 +144,109 @@ namespace BlackHole
             shadowBatch.Add(Matrix4x4.TRS(position, rotation, new Vector3(width, 1, length)));
         }
 
-        private void Submit(Mesh mesh, Material material, List<Matrix4x4> matrices)
+        private void DrawMesh(Mesh mesh, Material material, Matrix4x4 matrix, CommandBuffer commands)
+        {
+            if (commands != null) commands.DrawMesh(mesh, matrix, material, 0, 0);
+            else Graphics.DrawMesh(mesh, matrix, material, camera.gameObject.layer, camera);
+        }
+
+        private void Submit(Mesh mesh, Material material, List<Matrix4x4> matrices, CommandBuffer commands)
         {
             if (!SystemInfo.supportsInstancing)
             {
-                foreach (var matrix in matrices) Graphics.DrawMesh(mesh, matrix, material, camera.gameObject.layer, camera);
+                foreach (var matrix in matrices) DrawMesh(mesh, material, matrix, commands);
                 return;
             }
             for (int offset = 0; offset < matrices.Count; offset += submission.Length)
             {
                 int count = Math.Min(submission.Length, matrices.Count - offset);
                 matrices.CopyTo(offset, submission, 0, count);
-                Graphics.DrawMeshInstanced(mesh, 0, material, submission, count, null, ShadowCastingMode.Off, false,
+                if (commands != null) commands.DrawMeshInstanced(mesh, 0, material, 0, submission, count);
+                else Graphics.DrawMeshInstanced(mesh, 0, material, submission, count, null, ShadowCastingMode.Off, false,
                     camera.gameObject.layer, camera, LightProbeUsage.Off);
             }
         }
+
+        #if UNITY_EDITOR
+        public static byte[] CaptureOverview(Camera camera, TownData data, int designHeight)
+        {
+            using (var view = new TownView(camera, data))
+                return view.RenderOverview(new TownWorld(data), (float)data.limit, designHeight);
+        }
+
+        private byte[] RenderOverview(TownWorld world, float limit, int designHeight)
+        {
+            const int margin = 48;
+            float pixelsPerMeter = designHeight / (2 * startingZoom);
+            var right = camera.transform.right;
+            var up = camera.transform.up;
+            float left = -limit * (Mathf.Abs(right.x) + Mathf.Abs(right.z));
+            float bottom = -limit * (Mathf.Abs(up.x) + Mathf.Abs(up.z));
+            float rightEdge = -left, top = -bottom;
+            foreach (var target in world.Targets)
+            {
+                if (!target.Present) continue;
+                var bound = meshes[target.Data.mesh].bounds;
+                var rotation = Quaternion.Euler(0, -(float)target.Yaw * Mathf.Rad2Deg, 0);
+                var center = Point(target.X, target.Y, target.Z) + rotation * bound.center;
+                var localRight = Quaternion.Inverse(rotation) * right;
+                var localUp = Quaternion.Inverse(rotation) * up;
+                float spreadX = ProjectExtents(bound.extents, localRight);
+                float spreadY = ProjectExtents(bound.extents, localUp);
+                float x = Vector3.Dot(right, center), y = Vector3.Dot(up, center);
+                left = Mathf.Min(left, x - spreadX);
+                rightEdge = Mathf.Max(rightEdge, x + spreadX);
+                bottom = Mathf.Min(bottom, y - spreadY);
+                top = Mathf.Max(top, y + spreadY);
+            }
+            int width = Mathf.CeilToInt((rightEdge - left) * pixelsPerMeter) + 2 * margin;
+            int height = Mathf.CeilToInt((top - bottom) * pixelsPerMeter) + 2 * margin;
+            if (width > SystemInfo.maxTextureSize || height > SystemInfo.maxTextureSize)
+                throw new InvalidOperationException("The GPU does not support the " + width + "x" + height + " map texture.");
+            camera.enabled = false;
+            camera.cullingMask = 0;
+            camera.targetTexture = null;
+            camera.orthographicSize = height / (2 * pixelsPerMeter);
+            camera.aspect = (float)width / height;
+            camera.farClipPlane = 500;
+            camera.transform.position = eyeOffset.normalized * 210 + right * ((left + rightEdge) * .5f)
+                + up * ((bottom + top) * .5f);
+
+            var renderTarget = RenderTexture.GetTemporary(width, height, 24, RenderTextureFormat.ARGB32);
+            var previous = RenderTexture.active;
+            var image = new Texture2D(width, height, TextureFormat.RGB24, false);
+            overviewOpaque = new CommandBuffer { name = "Old Town overview geometry" };
+            overviewShadows = new CommandBuffer { name = "Old Town overview shadows" };
+            try
+            {
+                camera.targetTexture = renderTarget;
+                camera.AddCommandBuffer(CameraEvent.BeforeForwardOpaque, overviewOpaque);
+                camera.AddCommandBuffer(CameraEvent.AfterForwardOpaque, overviewShadows);
+                DrawFrame(world, limit);
+                camera.Render();
+                RenderTexture.active = renderTarget;
+                image.ReadPixels(new Rect(0, 0, width, height), 0, 0);
+                return image.EncodeToPNG();
+            }
+            finally
+            {
+                camera.RemoveCommandBuffer(CameraEvent.BeforeForwardOpaque, overviewOpaque);
+                camera.RemoveCommandBuffer(CameraEvent.AfterForwardOpaque, overviewShadows);
+                overviewOpaque.Dispose();
+                overviewShadows.Dispose();
+                Shader.SetGlobalFloat(MapLimit, 0);
+                camera.targetTexture = null;
+                RenderTexture.active = previous;
+                RenderTexture.ReleaseTemporary(renderTarget);
+                Release(image);
+            }
+        }
+
+        private static float ProjectExtents(Vector3 extents, Vector3 axis)
+        {
+            return extents.x * Mathf.Abs(axis.x) + extents.y * Mathf.Abs(axis.y) + extents.z * Mathf.Abs(axis.z);
+        }
+        #endif
 
         private static Material NewMaterial(Shader shader)
         {
@@ -190,11 +286,17 @@ namespace BlackHole
 
         public void Dispose()
         {
-            foreach (var mesh in meshes) UnityEngine.Object.Destroy(mesh);
-            UnityEngine.Object.Destroy(quad);
-            UnityEngine.Object.Destroy(ground);
+            foreach (var mesh in meshes) Release(mesh);
+            Release(quad);
+            Release(ground);
             foreach (var material in new[] { terrain, surface, falling, interior, shadow })
-                UnityEngine.Object.Destroy(material);
+                Release(material);
+        }
+
+        private static void Release(UnityEngine.Object asset)
+        {
+            if (Application.isPlaying) UnityEngine.Object.Destroy(asset);
+            else UnityEngine.Object.DestroyImmediate(asset);
         }
     }
 }

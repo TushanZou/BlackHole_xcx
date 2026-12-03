@@ -15,7 +15,7 @@ namespace BlackHole
         public TownHud(Font font)
         {
             this.font = font;
-            #if UNITY_EDITOR_WIN
+            #if UNITY_EDITOR_WIN || UNITY_STANDALONE_WIN
             if (this.font == null)
             {
                 this.font = Font.CreateDynamicFontFromOSFont(new[] { "Microsoft YaHei", "SimHei" }, 16);

@@ -16,6 +16,15 @@ namespace BlackHole
         private double fallAge, entryX, entryZ, startX, startZ, startPitch, startRoll;
 
         internal RouteData Route { get { return RouteOverride ?? Data.route; } }
+        internal bool HasJourney
+        {
+            get
+            {
+                var route = Route;
+                return route != null && route.length > 0 && route.journey != null &&
+                    route.journey.legs != null && route.journey.legs.Length > 0;
+            }
+        }
 
         public TownTarget(TargetData data)
         {
@@ -34,7 +43,8 @@ namespace BlackHole
             State = TargetState.Standing;
             Scripted = Data.hidden;
             RouteOverride = null;
-            Present = !Data.hidden && (Data.route == null || Data.route.journey == null);
+            // JsonUtility can materialize a null nested field as an empty serializable object.
+            Present = !Data.hidden && !HasJourney;
         }
 
         internal void MoveOnRoute(double time)
@@ -42,7 +52,7 @@ namespace BlackHole
             var route = Route;
             if (route == null || route.length <= 0) return;
             var journey = route.journey;
-            if (journey != null && journey.legs != null && journey.legs.Length > 0)
+            if (HasJourney)
             {
                 var distance = (time - journey.startsAt) * route.speed;
                 Present = distance >= 0 && (distance < route.length || journey.park);

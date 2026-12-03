@@ -14,6 +14,7 @@ Shader "BlackHole/Town Contact Shadows"
             #include "UnityCG.cginc"
 
             float4 _TownHole;
+            float _TownMapLimit;
 
             struct Vertex
             {
@@ -37,6 +38,7 @@ Shader "BlackHole/Town Contact Shadows"
             }
             half4 Frag(Varyings input) : SV_Target
             {
+                if (_TownMapLimit > 0) clip(_TownMapLimit - max(abs(input.world.x), abs(input.world.y)));
                 float2 toHole = input.world - _TownHole.xy;
                 clip(dot(toHole, toHole) - _TownHole.z * _TownHole.z);
                 half spread = dot(input.corner, input.corner);

@@ -49,6 +49,24 @@ public static class TownParity
         Check(world.Phase == RoundPhase.Results && world.Count > 0, "Replay must cover captures and finish the round");
         Console.WriteLine("Matched " + fixture.Length + " Cocos replay checkpoints through round results.");
         CheckShortcut(data, world);
+        CheckEmptyRoutes(data);
+    }
+
+    private static void CheckEmptyRoutes(TownData data)
+    {
+        // JsonUtility can deserialize null nested objects as empty instances.
+        int present = new TownWorld(data).Targets.Count(target => target.Present);
+        foreach (var target in data.targets)
+        {
+            if (target.route == null) target.route = new RouteData();
+            if (target.route.journey == null) target.route.journey = new JourneyData();
+        }
+        var world = new TownWorld(data);
+        Check(world.Targets.Count(target => target.Present) == present, "Empty route objects preserve visibility");
+        world.Start();
+        world.Step(.025, .2, -.15);
+        Check(world.ActiveFalls == 2, "Targets with empty route objects can be swallowed");
+        Console.WriteLine("Verified playable targets after Unity-style null normalization.");
     }
 
     private static void CheckShortcut(TownData data, TownWorld world)
