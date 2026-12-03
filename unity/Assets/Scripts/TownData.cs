@@ -44,7 +44,7 @@ namespace BlackHole
     [Serializable]
     public sealed class MeshData
     {
-        public float[] positions, normals, colors;
+        public float[] positions, normals, colors, finish;
         public int[] indices;
     }
 

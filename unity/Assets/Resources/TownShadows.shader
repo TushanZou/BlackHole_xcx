@@ -1,5 +1,6 @@
 Shader "BlackHole/Town Contact Shadows"
 {
+    Properties { [HideInInspector] _Soft ("Directional falloff", Float) = 0 }
     SubShader
     {
         Tags { "Queue"="Transparent" "RenderType"="Transparent" }
@@ -15,6 +16,8 @@ Shader "BlackHole/Town Contact Shadows"
 
             float4 _TownHole;
             float _TownMapLimit;
+            half _Soft;
+            half3 _TownShadowTone;
 
             struct Vertex
             {
@@ -26,6 +29,7 @@ Shader "BlackHole/Town Contact Shadows"
                 float4 position : SV_POSITION;
                 float2 world : TEXCOORD0;
                 float2 corner : TEXCOORD1;
+                half fade : TEXCOORD2;
             };
             Varyings Vert(Vertex input)
             {
@@ -34,6 +38,7 @@ Shader "BlackHole/Town Contact Shadows"
                 output.position = UnityObjectToClipPos(input.position);
                 output.world = mul(unity_ObjectToWorld, input.position).xz;
                 output.corner = input.position.xz;
+                output.fade = length(mul((float3x3)unity_ObjectToWorld, float3(0, 1, 0)));
                 return output;
             }
             half4 Frag(Varyings input) : SV_Target
@@ -42,8 +47,10 @@ Shader "BlackHole/Town Contact Shadows"
                 float2 toHole = input.world - _TownHole.xy;
                 clip(dot(toHole, toHole) - _TownHole.z * _TownHole.z);
                 half spread = dot(input.corner, input.corner);
-                half opacity = (1 - smoothstep(.12, 1, spread)) * .27;
-                return half4(.12, .17, .23, opacity);
+                half contact = 1 - smoothstep(.24, 1.05, spread);
+                half direction = 1 - smoothstep(.06, 1, spread);
+                half opacity = lerp(contact * .34, direction * .23, _Soft) * input.fade;
+                return half4(_TownShadowTone, opacity);
             }
             ENDCG
         }

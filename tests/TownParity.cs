@@ -140,11 +140,29 @@ public static class TownParity
         {
             int vertices = mesh.positions.Length / 3;
             Check(vertices > 0 && mesh.normals.Length == vertices * 3 && mesh.colors.Length == vertices * 4 &&
+                mesh.finish.Length == vertices * 3 &&
                 mesh.indices.Length % 3 == 0 && Array.TrueForAll(mesh.indices, i => i >= 0 && i < vertices),
                 "Invalid geometry in map " + data.id);
         }
         Check(Array.TrueForAll(data.targets, target => target.mesh >= 0 && target.mesh < data.meshes.Length),
             "Invalid object mesh ID: " + data.id);
+        if (data.id == "town")
+        {
+            Check(HasFinish(data.ground, 1), "Old Town roads retain their asphalt finish");
+            foreach (int finish in new[] { 2, 3, 6, 7 })
+                Check(data.meshes.Any(mesh => HasFinish(mesh, finish)), "Old Town lost model finish " + finish);
+        }
+        if (data.id == "forest" || data.id == "farm" || data.id == "cyberpunk")
+            Check(HasFinish(data.ground, 4), "Water finish was not exported in " + data.id);
+        if (data.id == "volcano")
+            Check(HasFinish(data.ground, 5), "Lava finish was not exported");
+    }
+
+    private static bool HasFinish(MeshData mesh, int value)
+    {
+        for (int i = 0; i < mesh.finish.Length; i += 3)
+            if (mesh.finish[i] == value) return true;
+        return false;
     }
 
     private static void CheckStress(TownData data)

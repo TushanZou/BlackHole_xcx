@@ -12,16 +12,20 @@ namespace BlackHole
         private readonly float startingZoom;
         private readonly Mesh ground, quad, dustMesh;
         private readonly Mesh[] meshes;
-        private readonly Material terrain, surface, falling, interior, shadow, hint;
+        private readonly Material terrain, surface, falling, interior, contactShadow, castShadow, hint;
         private readonly Vector4 rim;
+        private readonly Vector4 fillLight, sunLight, shadowTone;
+        private static readonly Vector3 SunDirection = new Vector3(-.48f, .77f, -.42f).normalized;
         private readonly Plane[] frustum = new Plane[6];
         private readonly List<Matrix4x4>[] solidBatches;
         private readonly List<Matrix4x4>[] fallingBatches;
-        private readonly List<Matrix4x4> shadowBatch = new List<Matrix4x4>();
+        private readonly List<Matrix4x4> contactBatch = new List<Matrix4x4>();
+        private readonly List<Matrix4x4> castBatch = new List<Matrix4x4>();
         private readonly List<Matrix4x4> dustBatch = new List<Matrix4x4>();
         private readonly List<TownTarget> hinted = new List<TownTarget>();
         private readonly Dust[] dust = new Dust[72];
         private int nextDust;
+        private float artTime;
         private RenderTexture reducedTarget;
         public int VisibleCount { get; private set; }
         public int ScenePixels { get { return reducedTarget != null ? reducedTarget.width * reducedTarget.height : Screen.width * Screen.height; } }
@@ -38,6 +42,12 @@ namespace BlackHole
         private static readonly int MapLimit = Shader.PropertyToID("_TownMapLimit");
         private static readonly int Rim = Shader.PropertyToID("_TownRim");
         private static readonly int HintOpacity = Shader.PropertyToID("_TownHintOpacity");
+        private static readonly int ArtTime = Shader.PropertyToID("_TownArtTime");
+        private static readonly int LightDirection = Shader.PropertyToID("_TownLightDirection");
+        private static readonly int ViewDirection = Shader.PropertyToID("_TownViewDirection");
+        private static readonly int FillLight = Shader.PropertyToID("_TownFillLight");
+        private static readonly int SunLight = Shader.PropertyToID("_TownSunLight");
+        private static readonly int ShadowTone = Shader.PropertyToID("_TownShadowTone");
 
         public TownView(Camera camera, TownData data)
         {
@@ -50,6 +60,33 @@ namespace BlackHole
             camera.backgroundColor = Rgb(data.sky);
             var accent = Rgb(data.rim);
             rim = new Vector4(accent.r, accent.g, accent.b, 1);
+            fillLight = new Vector4(.70f, .75f, .83f, 1);
+            sunLight = new Vector4(.36f, .30f, .22f, 1);
+            shadowTone = new Vector4(.18f, .23f, .31f, 1);
+            switch (data.id)
+            {
+                case "desert":
+                case "farm":
+                    sunLight = new Vector4(.41f, .32f, .20f, 1);
+                    shadowTone = new Vector4(.25f, .22f, .26f, 1);
+                    break;
+                case "snow":
+                case "space":
+                    fillLight = new Vector4(.67f, .74f, .87f, .67f);
+                    sunLight = new Vector4(.33f, .33f, .28f, 1);
+                    shadowTone = new Vector4(.20f, .27f, .43f, 1);
+                    break;
+                case "cyberpunk":
+                    fillLight = new Vector4(.65f, .70f, .86f, .90f);
+                    sunLight = new Vector4(.28f, .27f, .34f, 1);
+                    shadowTone = new Vector4(.12f, .15f, .27f, 1);
+                    break;
+                case "volcano":
+                    fillLight = new Vector4(.74f, .68f, .72f, .72f);
+                    sunLight = new Vector4(.40f, .26f, .19f, 1);
+                    shadowTone = new Vector4(.22f, .15f, .21f, 1);
+                    break;
+            }
             camera.farClipPlane = 180;
             camera.transform.rotation = Quaternion.LookRotation(-eyeOffset);
 
@@ -61,7 +98,10 @@ namespace BlackHole
             falling.SetFloat("_Drop", 1);
             interior = NewMaterial(shader);
             interior.SetFloat("_Interior", 1);
-            shadow = NewMaterial(Resources.Load<Shader>("TownShadows"));
+            var shadowShader = Resources.Load<Shader>("TownShadows");
+            contactShadow = NewMaterial(shadowShader);
+            castShadow = NewMaterial(shadowShader);
+            castShadow.SetFloat("_Soft", 1);
             hint = NewMaterial(shader);
             hint.SetFloat("_Hint", 1);
             hint.SetFloat("_Cull", (int)CullMode.Front);
@@ -94,6 +134,7 @@ namespace BlackHole
             camera.orthographicSize = startingZoom;
             Array.Clear(dust, 0, dust.Length);
             nextDust = 0;
+            artTime = 0;
         }
 
         public void SetReducedResolution(bool enabled)
@@ -130,6 +171,7 @@ namespace BlackHole
 
         public void Draw(TownWorld world, float dt)
         {
+            artTime = (artTime + dt) % 960;
             var focus = Point(world.X, 0, world.Z);
             camera.transform.position = focus + eyeOffset;
             float zoom = startingZoom + ((float)world.Radius - .75f) * 1.82f;
@@ -146,6 +188,12 @@ namespace BlackHole
             Shader.SetGlobalVector(EyeSlope, new Vector4(eyeOffset.x / eyeOffset.y, eyeOffset.z / eyeOffset.y, 0, 0));
             Shader.SetGlobalVector(Rim, rim);
             Shader.SetGlobalFloat(MapLimit, mapLimit);
+            Shader.SetGlobalFloat(ArtTime, artTime);
+            Shader.SetGlobalVector(LightDirection, SunDirection);
+            Shader.SetGlobalVector(ViewDirection, eyeOffset.normalized);
+            Shader.SetGlobalVector(FillLight, fillLight);
+            Shader.SetGlobalVector(SunLight, sunLight);
+            Shader.SetGlobalVector(ShadowTone, shadowTone);
             DrawMesh(ground, terrain, Matrix4x4.identity, overviewOpaque);
             var bottom = focus - eyeOffset * (.47f / eyeOffset.y);
             float depthSpan = (float)world.Radius * 1.12f;
@@ -154,7 +202,8 @@ namespace BlackHole
 
             GeometryUtility.CalculateFrustumPlanes(camera, frustum);
             VisibleCount = 0;
-            shadowBatch.Clear();
+            contactBatch.Clear();
+            castBatch.Clear();
             for (int i = 0; i < meshes.Length; i++)
             {
                 solidBatches[i].Clear();
@@ -187,7 +236,8 @@ namespace BlackHole
                 Submit(meshes[i], surface, solidBatches[i], overviewOpaque);
                 Submit(meshes[i], falling, fallingBatches[i], overviewOpaque);
             }
-            Submit(quad, shadow, shadowBatch, overviewShadows);
+            Submit(quad, castShadow, castBatch, overviewShadows);
+            Submit(quad, contactShadow, contactBatch, overviewShadows);
         }
 
         private void DrawFeedback(TownWorld world, float dt)
@@ -222,19 +272,24 @@ namespace BlackHole
         {
             var data = target.Data;
             bool person = data.kind == "person";
-            if (!person && !data.vehicle && data.mass < 45) return;
+            bool casts = data.vehicle || data.height >= 1.8 && !data.decorative;
+            if (!person && !casts && data.mass < 6) return;
             float pitch = Mathf.Abs(Mathf.Sin((float)target.Pitch));
             float lift = pitch * (float)data.length * .36f + Mathf.Abs(Mathf.Sin((float)target.Roll)) * (float)data.width * .28f;
             float fade = Mathf.Clamp01(1 + (float)target.Y / ((float)data.height * .68f + lift * .4f));
             if (fade <= .05f) return;
-            float height = Mathf.Max(0, (float)data.height * .35f + lift + (float)target.Y);
-            var cast = new Vector3(.72f, 0, .507f) * height;
-            var position = Point(target.X, .022, target.Z) + cast * .62f;
+            var position = Point(target.X, .023, target.Z);
             var rotation = Quaternion.Euler(0, -(float)target.Yaw * Mathf.Rad2Deg, 0);
+            float width = (float)data.width * .57f + .08f;
+            float length = (float)data.length * .57f + .08f;
+            contactBatch.Add(Matrix4x4.TRS(position, rotation, new Vector3(width, fade, length)));
+            if (!casts) return;
+            float height = Mathf.Max(0, (float)data.height * .53f + lift + (float)target.Y);
+            var cast = new Vector3(-SunDirection.x, 0, -SunDirection.z) * (height / SunDirection.y);
             Vector3 localCast = Quaternion.Inverse(rotation) * cast;
-            float width = ((float)data.width * .62f + .10f + Mathf.Abs(localCast.x) * .43f) * fade;
-            float length = ((float)data.length * .62f + .10f + pitch * (float)data.height * .24f + Mathf.Abs(localCast.z) * .43f) * fade;
-            shadowBatch.Add(Matrix4x4.TRS(position, rotation, new Vector3(width, 1, length)));
+            width += .15f + Mathf.Abs(localCast.x) * .52f;
+            length += .15f + pitch * (float)data.height * .22f + Mathf.Abs(localCast.z) * .52f;
+            castBatch.Add(Matrix4x4.TRS(position + cast * .51f, rotation, new Vector3(width, fade, length)));
         }
 
         private void DrawMesh(Mesh mesh, Material material, Matrix4x4 matrix, CommandBuffer commands)
@@ -367,12 +422,15 @@ namespace BlackHole
             var vertices = new Vector3[count];
             var normals = new Vector3[count];
             var colors = new Color32[count];
+            bool hasFinish = data.finish != null && data.finish.Length == count * 3;
+            var finish = hasFinish ? new List<Vector3>(count) : null;
             for (int i = 0; i < count; i++)
             {
                 int p = i * 3, c = i * 4;
                 vertices[i] = Point(data.positions[p], data.positions[p + 1], data.positions[p + 2]);
                 normals[i] = Point(data.normals[p], data.normals[p + 1], data.normals[p + 2]);
                 colors[i] = new Color(data.colors[c], data.colors[c + 1], data.colors[c + 2], data.colors[c + 3]);
+                if (hasFinish) finish.Add(new Vector3(data.finish[p], data.finish[p + 1], data.finish[p + 2]));
             }
             var indices = new int[data.indices.Length];
             for (int i = 0; i < indices.Length; i += 3)
@@ -385,6 +443,7 @@ namespace BlackHole
             mesh.vertices = vertices;
             mesh.normals = normals;
             mesh.colors32 = colors;
+            if (hasFinish) mesh.SetUVs(0, finish);
             mesh.triangles = indices;
             mesh.UploadMeshData(true);
             return mesh;
@@ -397,7 +456,7 @@ namespace BlackHole
             Release(quad);
             Release(ground);
             Release(dustMesh);
-            foreach (var material in new[] { terrain, surface, falling, interior, shadow, hint })
+            foreach (var material in new[] { terrain, surface, falling, interior, contactShadow, castShadow, hint })
                 Release(material);
         }
 

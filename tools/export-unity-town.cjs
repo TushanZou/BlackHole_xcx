@@ -2,6 +2,7 @@ const { mkdirSync, readFileSync, writeFileSync, existsSync, unlinkSync } = requi
 const { resolve, join } = require('node:path');
 const { registerHooks } = require('node:module');
 const { gzipSync } = require('node:zlib');
+const { decorate, exportMesh } = require('./unity-model-art.cjs');
 
 const sourceRoot = resolve(process.argv[2] ?? join(__dirname, '..'));
 const unityRoot = join(__dirname, '..', 'unity');
@@ -16,9 +17,9 @@ const hooks = registerHooks({
 });
 
 const { createMapWorld } = require(join(scripts, 'MapPopulation.ts'));
-const { modelTint, modelGeometry, groundGeometry } = require(join(scripts, 'City.ts'));
+const { Geometry, modelTint, modelGeometry, groundGeometry } = require(join(scripts, 'City.ts'));
 const { sceneryMeshKey, sceneryGeometry, themeGround } = require(join(scripts, 'ThemeGeometry.ts'));
-const { MAP_CHOICES } = require(join(scripts, 'ThemeMaps.ts'));
+const { MAP_CHOICES, RAIL_DECK } = require(join(scripts, 'ThemeMaps.ts'));
 const { CityStressTest } = require(join(scripts, 'Performance.ts'));
 const { CITY_CAMERA_OFFSET, CITY_CAMERA_START_HALF_HEIGHT, MOVE_SPEED, movementStep } =
   require(join(scripts, 'DirectionControl.ts'));
@@ -42,9 +43,9 @@ function mapData(choice, world, theme) {
     const key = spawn.scenery ? sceneryMeshKey(spawn.scenery, tint) : spawn.kind + '-' + tint;
     if (!meshIds.has(key)) {
       meshIds.set(key, meshes.length);
-      const { positions, normals, colors, indices } = spawn.scenery ?
+      const base = spawn.scenery ?
         sceneryGeometry(spawn.scenery, tint) : modelGeometry(spawn.kind, tint);
-      meshes.push({ positions, normals, colors, indices });
+      meshes.push(decorate(Geometry, base, spawn, MAP_SCALE, RAIL_DECK));
     }
     return {
       mesh: meshIds.get(key), label: form.label, kind: spawn.kind, shape: spawn.scenery?.shape ?? '',
@@ -70,7 +71,7 @@ function mapData(choice, world, theme) {
       } : null,
     })),
   }));
-  const { positions, normals, colors, indices } = theme ? themeGround(theme) : groundGeometry();
+  const ground = exportMesh(theme ? themeGround(theme) : groundGeometry(), theme, true);
   const stress = new CityStressTest(createMapWorld(choice.id).world, 0, choice.id);
   return {
     schema: 2, id: choice.id, sky: theme?.sky ?? 0xA3BAAD, rim: theme?.accent ?? 0x66D1B8,
@@ -78,7 +79,7 @@ function mapData(choice, world, theme) {
     roundSeconds: ROUND_SECONDS, maxRadius: MAX_DIAMETER / 2, startRadius: radiusFor(0), moveSpeed: MOVE_SPEED,
     cameraOffset: CITY_CAMERA_OFFSET.map(axis => axis * (choice.id === 'cyberpunk' ? 2 : 1)),
     halfHeight: CITY_CAMERA_START_HALF_HEIGHT,
-    ground: { positions, normals, colors, indices }, meshes, targets, interactions,
+    ground, meshes, targets, interactions,
     milestones: world.unlocks.map(({ label, diameter }) => ({ label, diameter })),
     barriers: world.barriers.map(target => targetIds.get(target)),
     stressRoute: stress.route.map(([x,z]) => ({x,z})), stressTargets: stress.required,
