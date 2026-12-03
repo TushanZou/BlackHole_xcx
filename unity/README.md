@@ -8,6 +8,8 @@
 
 Windows 上可运行 `tools/test-unity-town.ps1`，对照 C# 与 Cocos 的全部地图对局、移动目标、机关与重开。脚本接受 `-SourceRoot` 选择参考的 Cocos 工作目录。已安装并激活团结编辑器的机器也可运行 `tools/build-unity.ps1 -Editor <Tuanjie.exe 路径> -Target Verify` 验证实际资源导入，或用 `-Target Maps` 单独导图。
 
+GitHub CI 在 PR 和 `main` 上运行 Cocos 回归、11 张地图的 C# 对照、微信存档桥接测试和字体覆盖检查。团结编辑器构建与渲染验收在已激活的本地编辑器运行。
+
 微信体验构建使用团结 **Mini Game → 微信** 构建配置、已有项目 AppID 和微信转换 SDK。游戏继续使用 Cocos 版的地图最高分、选图和静音键名；微信构建通过小游戏本地存储读取原记录。Windows 使用 PlayerPrefs。发布前在同一 AppID 真机体验版验证旧存档、包体、触控与帧时间。
 
 界面字体为 Noto Sans SC 的子集，许可证见 [BlackHole UI OFL](ThirdParty/BlackHoleUI-OFL.txt)。增加界面或地图文案后，可使用 `python tools/subset-unity-font.py --check` 检查字形，或将上游 [Noto Sans SC TTF](https://github.com/google/fonts/tree/main/ofl/notosanssc) 路径作为参数重新生成。字体脚本使用 FontTools。
