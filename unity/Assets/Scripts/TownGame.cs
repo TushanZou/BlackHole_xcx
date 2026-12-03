@@ -7,72 +7,123 @@ namespace BlackHole
     {
         [SerializeField] private Font interfaceFont = null;
 
-        private const string ScoreKey = "old-town-hole.score.v1";
-        private const string MuteKey = "old-town-hole.mute.v1";
         private const int Mouse = -1;
         private const int NoPointer = -2;
         private TownData data;
         private TownWorld world;
         private TownView view;
         private TownHud hud;
+        private MapChoice[] maps;
+        private TownDiagnostics diagnostics;
+        private int mapIndex, pendingMap = -1;
         private AudioSource audioSource;
         private AudioClip lightSwallow, heavySwallow;
         private int pointer = NoPointer, best;
         private Vector2 origin, direction;
-        private bool muted, skipFrame, resumeAfterFocus;
+        private Vector2 lastPointerPosition;
+        private bool muted, skipFrame;
         private float forwardScale;
+        private bool moved;
 
         private void Awake()
         {
-            var asset = Resources.Load<TextAsset>("Generated/town");
-            if (asset == null)
-            {
-                Debug.LogError("Old Town data is missing. Run node tools/export-unity-town.cjs before opening the scene.", this);
-                enabled = false;
-                return;
-            }
-            data = JsonUtility.FromJson<TownData>(asset.text);
-            if (data == null || data.schema != 1)
-            {
-                Debug.LogError("Unrecognized Old Town data. Regenerate the Unity assets from this branch.", this);
-                enabled = false;
-                return;
-            }
             Application.targetFrameRate = 60;
             Input.multiTouchEnabled = true;
-            forwardScale = new Vector3(data.cameraOffset[0], data.cameraOffset[1], data.cameraOffset[2]).magnitude /
-                data.cameraOffset[1];
-            world = new TownWorld(data);
-            world.Captured += PlaySwallow;
-            view = new TownView(GetComponent<Camera>(), data);
-            hud = new TownHud(interfaceFont);
             audioSource = GetComponent<AudioSource>();
             lightSwallow = Resources.Load<AudioClip>("Generated/swallow-light");
             heavySwallow = Resources.Load<AudioClip>("Generated/swallow-heavy");
-            best = PlayerPrefs.GetInt(ScoreKey, 0);
-            muted = PlayerPrefs.GetInt(MuteKey, 0) != 0;
+            muted = GameRecords.Muted;
+            try
+            {
+                maps = MapAssets.LoadCatalog();
+                SetMap(GameRecords.LastMap(maps));
+                hud = new TownHud(interfaceFont);
+            }
+            catch (System.Exception error)
+            {
+                Debug.LogException(error, this);
+                enabled = false;
+            }
+        }
+
+        private void SetMap(int index)
+        {
+            var next = MapAssets.LoadMap(maps[index].id);
+            var nextWorld = new TownWorld(next);
+            var nextView = new TownView(GetComponent<Camera>(), next);
+            if (world != null) world.Captured -= PlaySwallow;
+            if (view != null) view.Dispose();
+            mapIndex = index;
+            data = next;
+            world = nextWorld;
+            view = nextView;
+            forwardScale = new Vector3(data.cameraOffset[0], data.cameraOffset[1], data.cameraOffset[2]).magnitude /
+                data.cameraOffset[1];
+            world.Captured += PlaySwallow;
+            best = GameRecords.Best(data.id);
+            skipFrame = true;
+            ClearPointer();
+        }
+
+        private void ChangeMap()
+        {
+            int index = pendingMap;
+            pendingMap = -1;
+            try
+            {
+                if (mapIndex != index)
+                {
+                    SetMap(index);
+                    GameRecords.SaveMap(data.id);
+                }
+                else Restart();
+            }
+            catch (System.Exception error)
+            {
+                Debug.LogException(error, this);
+                hud.ShowMessage("地图加载失败", new[] { "请重新选择地图。" });
+            }
+        }
+
+        private void Restart()
+        {
+            ClearPointer();
+            world.Reset();
+            view.ResetZoom();
         }
 
         private void Update()
         {
-            ReadInput();
+            if (pendingMap >= 0) ChangeMap();
+            if (hud.ModalOpen) return;
             double dt = skipFrame ? 0 : Time.unscaledDeltaTime;
             skipFrame = false;
+            if (diagnostics != null && !diagnostics.Manual)
+            {
+                diagnostics.Advance(world, dt);
+                return;
+            }
+            ReadInput();
             double distance = data.moveSpeed * System.Math.Min(dt, .05);
             if (direction != Vector2.zero && distance > 0) world.Start();
             var previous = world.Phase;
+            double x = world.X, z = world.Z;
             world.Step(dt, direction.x * distance, direction.y * distance);
-            if (previous != RoundPhase.Results && world.Phase == RoundPhase.Results && world.Score > best)
+            moved = world.X != x || world.Z != z;
+            if (diagnostics == null && previous != RoundPhase.Results && world.Phase == RoundPhase.Results && world.Score > best)
             {
                 best = world.Score;
-                PlayerPrefs.SetInt(ScoreKey, best);
-                PlayerPrefs.Save();
+                GameRecords.SaveBest(data.id, best);
             }
         }
 
         private void LateUpdate()
         {
+            view.SetReducedResolution(diagnostics != null && diagnostics.Reduced);
             view.Draw(world, world.Phase == RoundPhase.Paused ? 0 : Mathf.Min(.05f, Time.unscaledDeltaTime));
+            if (diagnostics == null) return;
+            diagnostics.Record(world, Time.unscaledDeltaTime, view.VisibleCount, pointer != NoPointer && direction != Vector2.zero, moved);
+            if (diagnostics.Finished) FinishDiagnostics(true);
         }
 
         private void ReadInput()
@@ -114,12 +165,15 @@ namespace BlackHole
         {
             if (pointer != NoPointer || hud.ContainsControl(position, world.Phase)) return;
             pointer = id;
-            origin = position;
+            origin = lastPointerPosition = position;
             direction = Vector2.zero;
         }
 
         private void Point(Vector2 position)
         {
+            if (diagnostics != null && position != lastPointerPosition)
+                diagnostics.Touch(Time.realtimeSinceStartupAsDouble);
+            lastPointerPosition = position;
             var delta = (position - origin) / hud.Scale;
             int deadZone = direction == Vector2.zero ? 12 : 8;
             if (delta.sqrMagnitude <= deadZone * deadZone) direction = Vector2.zero;
@@ -136,44 +190,78 @@ namespace BlackHole
         {
             pointer = NoPointer;
             direction = Vector2.zero;
+            if (diagnostics != null) diagnostics.ReleaseTouch();
+        }
+
+        private void StartDiagnostics(bool stress)
+        {
+            if (diagnostics != null || world.Phase != RoundPhase.Ready) return;
+            ClearPointer();
+            diagnostics = new TownDiagnostics(data, world, stress);
+            view.ResetZoom();
+        }
+
+        private void FinishDiagnostics(bool showReport)
+        {
+            if (diagnostics == null) return;
+            var completed = diagnostics;
+            diagnostics = null;
+            view.SetReducedResolution(false);
+            Restart();
+            if (showReport)
+            {
+                var title = completed.Stress ? "压力测试结果" : "卡顿诊断结果";
+                var rows = completed.Report();
+                Debug.Log(title + " · " + data.id + "\n" + string.Join("\n", rows));
+                hud.ShowMessage(title, rows);
+            }
         }
 
         private void PlaySwallow(TownTarget target)
         {
             var clip = target.Data.mass >= 8 ? heavySwallow : lightSwallow;
-            if (!muted && clip != null) audioSource.PlayOneShot(clip);
+            if (view != null) view.AddSwallow(target);
+            if (!muted && clip != null && Time.unscaledTime - lastSound >= .076f)
+            {
+                lastSound = Time.unscaledTime;
+                audioSource.PlayOneShot(clip, target.Data.mass >= 8 ? .43f : .27f);
+            }
         }
+        private float lastSound = -1;
 
         private void OnGUI()
         {
             if (hud == null) return;
-            switch (hud.Draw(world, best, muted))
+            if (view.ReducedTarget != null && Event.current.type == EventType.Repaint)
+                GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), view.ReducedTarget);
+            switch (hud.Draw(world, best, muted, maps, mapIndex, diagnostics == null ? null : diagnostics.Status))
             {
                 case TownHud.Action.Start: world.Start(); break;
-                case TownHud.Action.Pause: ClearPointer(); world.Pause(); break;
-                case TownHud.Action.Resume: world.Resume(); break;
-                case TownHud.Action.Restart: ClearPointer(); world.Reset(); view.ResetZoom(); break;
+                case TownHud.Action.Pause: FinishDiagnostics(false); ClearPointer(); world.Pause(); break;
+                case TownHud.Action.Resume: skipFrame = true; world.Resume(); break;
+                case TownHud.Action.Restart: Restart(); break;
+                case TownHud.Action.ChooseMap: ClearPointer(); pendingMap = hud.SelectedMap; break;
+                case TownHud.Action.Stress: StartDiagnostics(true); break;
+                case TownHud.Action.Probe: StartDiagnostics(false); break;
                 case TownHud.Action.Mute:
                     muted = !muted;
-                    PlayerPrefs.SetInt(MuteKey, muted ? 1 : 0);
-                    PlayerPrefs.Save();
+                    GameRecords.SaveMute(muted);
                     break;
             }
         }
 
         private void OnApplicationPause(bool paused)
         {
-            if (world == null) return;
+            if (world == null || hud == null) return;
             if (paused)
             {
                 ClearPointer();
-                resumeAfterFocus = world.Phase == RoundPhase.Running || world.Phase == RoundPhase.Settling;
-                if (resumeAfterFocus) world.Pause();
+                hud.CloseMapPicker();
+                FinishDiagnostics(false);
+                world.Pause();
             }
             else
             {
-                if (resumeAfterFocus && world.Phase == RoundPhase.Paused) world.Resume();
-                resumeAfterFocus = false;
                 skipFrame = true;
             }
         }

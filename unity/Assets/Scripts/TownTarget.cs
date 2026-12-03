@@ -14,6 +14,8 @@ namespace BlackHole
         internal int Cell, Stamp;
         internal double TipPitch, TipRoll;
         private double fallAge, entryX, entryZ, startX, startZ, startPitch, startRoll;
+        private double routeDistance;
+        private int routeDirection;
 
         internal RouteData Route { get { return RouteOverride ?? Data.route; } }
         internal bool HasJourney
@@ -40,6 +42,8 @@ namespace BlackHole
             Yaw = Data.yaw;
             Cell = -1;
             Stamp = 0;
+            routeDistance = 0;
+            routeDirection = 1;
             State = TargetState.Standing;
             Scripted = Data.hidden;
             RouteOverride = null;
@@ -75,10 +79,33 @@ namespace BlackHole
             }
             double travel = (time * route.speed + route.offset) % (2 * route.length);
             bool forward = travel <= route.length;
-            double routeDistance = forward ? travel : 2 * route.length - travel;
+            routeDistance = forward ? travel : 2 * route.length - travel;
+            routeDirection = forward ? 1 : -1;
+            PlaceOnRoute(route);
+        }
+
+        internal void MoveOnGuideway(TownTarget[] targets, double dt)
+        {
+            var route = Data.route;
+            var sections = Data.guideway;
+            double span = route.length / sections.Length;
+            int section = Math.Min(sections.Length - 1, (int)Math.Floor(routeDistance / span));
+            int first = section, last = section;
+            while (first > 0 && targets[sections[first - 1]].State == TargetState.Standing) first--;
+            while (last < sections.Length - 1 && targets[sections[last + 1]].State == TargetState.Standing) last++;
+            double halfTrain = Data.length / 2;
+            double low = first * span + halfTrain, high = (last + 1) * span - halfTrain;
+            double next = routeDistance + routeDirection * route.speed * dt;
+            routeDistance = TownWorld.Clamp(next, low, high);
+            if (next < low || next > high) routeDirection *= -1;
+            PlaceOnRoute(route);
+        }
+
+        private void PlaceOnRoute(RouteData route)
+        {
             X = route.x + Math.Sin(route.yaw) * routeDistance;
             Z = route.z + Math.Cos(route.yaw) * routeDistance;
-            Yaw = route.yaw + (forward ? 0 : Math.PI);
+            Yaw = route.yaw + (routeDirection > 0 ? 0 : Math.PI);
         }
 
         internal void TipToward(double x, double z)

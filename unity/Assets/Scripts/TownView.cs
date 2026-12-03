@@ -10,18 +10,34 @@ namespace BlackHole
         private readonly Camera camera;
         private readonly Vector3 eyeOffset;
         private readonly float startingZoom;
-        private readonly Mesh ground, quad;
+        private readonly Mesh ground, quad, dustMesh;
         private readonly Mesh[] meshes;
-        private readonly Material terrain, surface, falling, interior, shadow;
+        private readonly Material terrain, surface, falling, interior, shadow, hint;
+        private readonly Vector4 rim;
         private readonly Plane[] frustum = new Plane[6];
         private readonly List<Matrix4x4>[] solidBatches;
         private readonly List<Matrix4x4>[] fallingBatches;
         private readonly List<Matrix4x4> shadowBatch = new List<Matrix4x4>();
+        private readonly List<Matrix4x4> dustBatch = new List<Matrix4x4>();
+        private readonly List<TownTarget> hinted = new List<TownTarget>();
+        private readonly Dust[] dust = new Dust[72];
+        private int nextDust;
+        private RenderTexture reducedTarget;
+        public int VisibleCount { get; private set; }
+        public int ScenePixels { get { return reducedTarget != null ? reducedTarget.width * reducedTarget.height : Screen.width * Screen.height; } }
+        public RenderTexture ReducedTarget { get { return reducedTarget; } }
+        private struct Dust
+        {
+            public float Age, Duration, Size;
+            public Vector3 Origin, Direction;
+        }
         private readonly Matrix4x4[] submission = new Matrix4x4[256];
         private CommandBuffer overviewOpaque, overviewShadows;
         private static readonly int Hole = Shader.PropertyToID("_TownHole");
         private static readonly int EyeSlope = Shader.PropertyToID("_TownEyeSlope");
         private static readonly int MapLimit = Shader.PropertyToID("_TownMapLimit");
+        private static readonly int Rim = Shader.PropertyToID("_TownRim");
+        private static readonly int HintOpacity = Shader.PropertyToID("_TownHintOpacity");
 
         public TownView(Camera camera, TownData data)
         {
@@ -31,7 +47,9 @@ namespace BlackHole
             camera.orthographic = true;
             camera.orthographicSize = startingZoom;
             camera.clearFlags = CameraClearFlags.SolidColor;
-            camera.backgroundColor = new Color(.61f, .71f, .68f);
+            camera.backgroundColor = Rgb(data.sky);
+            var accent = Rgb(data.rim);
+            rim = new Vector4(accent.r, accent.g, accent.b, 1);
             camera.farClipPlane = 180;
             camera.transform.rotation = Quaternion.LookRotation(-eyeOffset);
 
@@ -44,6 +62,13 @@ namespace BlackHole
             interior = NewMaterial(shader);
             interior.SetFloat("_Interior", 1);
             shadow = NewMaterial(Resources.Load<Shader>("TownShadows"));
+            hint = NewMaterial(shader);
+            hint.SetFloat("_Hint", 1);
+            hint.SetFloat("_Cull", (int)CullMode.Front);
+            hint.SetFloat("_ZWrite", 0);
+            hint.SetFloat("_SrcBlend", (int)BlendMode.SrcAlpha);
+            hint.SetFloat("_DstBlend", (int)BlendMode.OneMinusSrcAlpha);
+            hint.renderQueue = (int)RenderQueue.Transparent + 1;
             ground = MakeMesh(data.ground, "Old Town ground");
             quad = MakeMesh(new MeshData
             {
@@ -52,6 +77,7 @@ namespace BlackHole
                 colors = new float[16],
                 indices = new int[] { 0, 1, 2, 0, 2, 3 }
             }, "Ground quad");
+            dustMesh = CreateDustMesh();
             meshes = new Mesh[data.meshes.Length];
             solidBatches = new List<Matrix4x4>[meshes.Length];
             fallingBatches = new List<Matrix4x4>[meshes.Length];
@@ -66,6 +92,40 @@ namespace BlackHole
         public void ResetZoom()
         {
             camera.orthographicSize = startingZoom;
+            Array.Clear(dust, 0, dust.Length);
+            nextDust = 0;
+        }
+
+        public void SetReducedResolution(bool enabled)
+        {
+            int width = Mathf.Max(1, Screen.width / 2), height = Mathf.Max(1, Screen.height / 2);
+            if (enabled && reducedTarget != null && reducedTarget.width == width && reducedTarget.height == height) return;
+            if (reducedTarget != null)
+            {
+                camera.targetTexture = null;
+                RenderTexture.ReleaseTemporary(reducedTarget);
+                reducedTarget = null;
+            }
+            if (!enabled) return;
+            reducedTarget = RenderTexture.GetTemporary(width, height, 24);
+            camera.targetTexture = reducedTarget;
+        }
+
+        public void AddSwallow(TownTarget target)
+        {
+            if (target.Data.mass < 8) return;
+            int count = target.Data.mass >= 45 ? 16 : 7;
+            for (int i = 0; i < count; i++)
+            {
+                int slot = nextDust++ % dust.Length;
+                float angle = i * 2.4f + nextDust * .19f;
+                var direction = new Vector3(Mathf.Cos(angle), 0, Mathf.Sin(angle));
+                dust[slot] = new Dust
+                {
+                    Origin = Point(target.X, .04, target.Z) + direction * ((float)target.Data.width * (.16f + i % 3 * .09f)),
+                    Direction = direction, Duration = .24f + i % 4 * .04f, Size = target.Data.mass >= 45 ? .19f : .11f
+                };
+            }
         }
 
         public void Draw(TownWorld world, float dt)
@@ -75,13 +135,16 @@ namespace BlackHole
             float zoom = startingZoom + ((float)world.Radius - .75f) * 1.82f;
             camera.orthographicSize = Mathf.Lerp(camera.orthographicSize, zoom, 1 - Mathf.Exp(-3.7f * dt));
             DrawFrame(world, 0);
+            DrawFeedback(world, dt);
         }
 
         private void DrawFrame(TownWorld world, float mapLimit)
         {
             var focus = Point(world.X, 0, world.Z);
-            Shader.SetGlobalVector(Hole, new Vector4(focus.x, focus.z, (float)world.Radius, (float)world.Impact));
+            Shader.SetGlobalVector(Hole, new Vector4(focus.x, focus.z, (float)world.Radius,
+                (float)Math.Max(world.Impact, world.Pulse * .68)));
             Shader.SetGlobalVector(EyeSlope, new Vector4(eyeOffset.x / eyeOffset.y, eyeOffset.z / eyeOffset.y, 0, 0));
+            Shader.SetGlobalVector(Rim, rim);
             Shader.SetGlobalFloat(MapLimit, mapLimit);
             DrawMesh(ground, terrain, Matrix4x4.identity, overviewOpaque);
             var bottom = focus - eyeOffset * (.47f / eyeOffset.y);
@@ -90,6 +153,7 @@ namespace BlackHole
             DrawMesh(quad, interior, bottomMatrix, overviewOpaque);
 
             GeometryUtility.CalculateFrustumPlanes(camera, frustum);
+            VisibleCount = 0;
             shadowBatch.Clear();
             for (int i = 0; i < meshes.Length; i++)
             {
@@ -104,6 +168,7 @@ namespace BlackHole
                 var bounds = meshes[data.mesh].bounds;
                 float extent = bounds.center.magnitude + bounds.extents.magnitude + 2;
                 if (!GeometryUtility.TestPlanesAABB(frustum, new Bounds(position, Vector3.one * (2 * extent)))) continue;
+                VisibleCount++;
                 var rotation = Quaternion.Euler((float)target.Pitch * Mathf.Rad2Deg,
                     -(float)target.Yaw * Mathf.Rad2Deg, -(float)target.Roll * Mathf.Rad2Deg);
                 bool dropping = target.State == TargetState.Falling;
@@ -123,6 +188,34 @@ namespace BlackHole
                 Submit(meshes[i], falling, fallingBatches[i], overviewOpaque);
             }
             Submit(quad, shadow, shadowBatch, overviewShadows);
+        }
+
+        private void DrawFeedback(TownWorld world, float dt)
+        {
+            world.CollectNewlyEdible(hinted, 8);
+            Shader.SetGlobalFloat(HintOpacity, (float)world.HintOpacity);
+            float thickness = camera.orthographicSize * .0058f;
+            foreach (var target in hinted)
+            {
+                var data = target.Data;
+                var rotation = Quaternion.Euler((float)target.Pitch * Mathf.Rad2Deg, -(float)target.Yaw * Mathf.Rad2Deg, -(float)target.Roll * Mathf.Rad2Deg);
+                var scale = new Vector3(1 + thickness / (float)data.width, 1 + thickness / (float)data.height,
+                    1 + thickness / (float)data.length);
+                var position = Point(target.X, target.Y, target.Z) - rotation * (Vector3.up * thickness * .45f);
+                DrawMesh(meshes[data.mesh], hint, Matrix4x4.TRS(position, rotation, scale), null);
+            }
+            dustBatch.Clear();
+            for (int i = 0; i < dust.Length; i++)
+            {
+                if (dust[i].Age >= dust[i].Duration) continue;
+                dust[i].Age += dt;
+                float t = dust[i].Age / dust[i].Duration;
+                if (t >= 1) continue;
+                var position = dust[i].Origin + t * dust[i].Direction + Vector3.up * (Mathf.Sin(t * Mathf.PI) * .38f);
+                var scale = Vector3.one * ((1 - t) * dust[i].Size);
+                dustBatch.Add(Matrix4x4.TRS(position, Quaternion.identity, scale));
+            }
+            Submit(dustMesh, surface, dustBatch, null);
         }
 
         private void QueueShadow(TownTarget target)
@@ -254,6 +347,19 @@ namespace BlackHole
         }
 
         private static Vector3 Point(double x, double y, double z) { return new Vector3(-(float)x, (float)y, (float)z); }
+        private static Color32 Rgb(int rgb) { return new Color32((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb, 255); }
+
+        private static Mesh CreateDustMesh()
+        {
+            var mesh = new Mesh { name = "Swallow dust" };
+            mesh.vertices = new[] { Vector3.up, Vector3.right, Vector3.forward, Vector3.left, Vector3.back, Vector3.down };
+            mesh.triangles = new[] { 0,2,1, 0,3,2, 0,4,3, 0,1,4, 5,1,2, 5,2,3, 5,3,4, 5,4,1 };
+            var color = new Color32(244, 220, 178, 255);
+            mesh.colors32 = new[] { color, color, color, color, color, color };
+            mesh.RecalculateNormals();
+            mesh.UploadMeshData(true);
+            return mesh;
+        }
 
         private static Mesh MakeMesh(MeshData data, string name)
         {
@@ -286,10 +392,12 @@ namespace BlackHole
 
         public void Dispose()
         {
+            if (reducedTarget != null) SetReducedResolution(false);
             foreach (var mesh in meshes) Release(mesh);
             Release(quad);
             Release(ground);
-            foreach (var material in new[] { terrain, surface, falling, interior, shadow })
+            Release(dustMesh);
+            foreach (var material in new[] { terrain, surface, falling, interior, shadow, hint })
                 Release(material);
         }
 

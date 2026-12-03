@@ -1,11 +1,13 @@
-# 吞噬黑洞 · Unity 老城区原型
+# 吞噬黑洞 · 团结引擎版
 
-用团结编辑器 1.11.2（2022.3.62t19）打开。从仓库根目录运行 `node tools/export-unity-town.cjs` 生成地图和音效。打开 `unity/`，等资源导入后选择 **BlackHole → Open Old Town**。将 Game 视图设为 390 × 844 或 9:16，按 Play。按住鼠标拖动，也可用 WASD 或方向键。
+从仓库根目录用 Node.js 24 运行 `node tools/export-unity-town.cjs`。用团结编辑器 1.11.2（2022.3.62t19）打开 `unity/`，等资源导入后选择 **BlackHole → Open Game**。将 Game 视图设为 390 × 844 或 9:16，按 Play。按住鼠标拖动，也可用 WASD 或方向键。开局和结算页支持在 11 张地图之间切换。
 
-地图位置、网格、可吞尺寸、路线和脚本机关从现有 Cocos 工程导出，文件写入 `Assets/Resources/Generated/`。美术采用暖色斜照、柔和接触阴影、低对比度路面颗粒、分层洞口与近地裁切。可见模型按共用网格提交，着色和阴影用简单的自定义着色器。
+地图布局、模型、可吞尺寸、巡回路线和机关从现有 Cocos 数据生成，每张地图的压缩资源写入 `Assets/Resources/Generated/Maps/` 并按需解包。主题保留各自的场景颜色、洞口色、地标和车流，统一使用团结版的暖光、接触阴影和吞噬反馈。压力测试和卡顿诊断在开局可进入。
 
-在有图形设备的编辑器中构建时会自动导出地图 PNG，也可手动运行 **BlackHole → Export Map PNGs**。图片写入仓库的 `map-previews/unity/`。目前已接入老城区，`town.png` 沿用现版俯视图的区域名、机关和吞噬门槛图例，`town-game.png` 使用团结版实际材质和开局镜头渲染全图，沿用 390 × 844 设计视口的像素比例。标注图沿用仓库现有的 Node 24、Python、Pillow 和 NumPy。
+在有图形设备的编辑器中构建时会自动更新 22 张地图 PNG，也可手动运行 **BlackHole → Export Map PNGs**。图片写入仓库的 `map-previews/unity/`。各地图的 `*.png` 含区域名、机关和吞噬门槛图例，`*-game.png` 使用团结实际材质和开局镜头渲染全图，沿用 390 × 844 设计视口的像素比例。标注图沿用仓库现有的 Python、Pillow 和 NumPy。
 
-Windows 上可以运行 `powershell -ExecutionPolicy Bypass -File tools/test-unity-town.ps1`，将 C# 与 Cocos 对照到结算，另验收吞锁开门、暂停和重开。脚本也接受 `-SourceRoot` 来选择需要对照的 Cocos 工作目录。
+Windows 上可运行 `tools/test-unity-town.ps1`，对照 C# 与 Cocos 的全部地图对局、移动目标、机关与重开。脚本接受 `-SourceRoot` 选择参考的 Cocos 工作目录。已安装并激活团结编辑器的机器也可运行 `tools/build-unity.ps1 -Editor <Tuanjie.exe 路径> -Target Verify` 验证实际资源导入，或用 `-Target Maps` 单独导图。
 
-微信体验构建需启用团结 Mini Game 微信子平台并安装微信转换 SDK。中文界面可在场景的 `TownGame` 组件配置项目获得授权的中文字体。Windows 编辑器预览可以使用系统字体。发布前需要真机确认字体、包体、存档桥接、触控与帧时间。
+微信体验构建使用团结 **Mini Game → 微信** 构建配置、已有项目 AppID 和微信转换 SDK。游戏继续使用 Cocos 版的地图最高分、选图和静音键名；微信构建通过小游戏本地存储读取原记录。Windows 使用 PlayerPrefs。发布前在同一 AppID 真机体验版验证旧存档、包体、触控与帧时间。
+
+界面字体为 Noto Sans SC 的子集，许可证见 [BlackHole UI OFL](ThirdParty/BlackHoleUI-OFL.txt)。增加界面或地图文案后，可使用 `python tools/subset-unity-font.py --check` 检查字形，或将上游 [Noto Sans SC TTF](https://github.com/google/fonts/tree/main/ofl/notosanssc) 路径作为参数重新生成。字体脚本使用 FontTools。

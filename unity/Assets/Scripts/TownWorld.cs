@@ -40,10 +40,14 @@ namespace BlackHole
         private readonly List<Stage> stages = new List<Stage>();
         private readonly List<Interaction> interactions = new List<Interaction>();
         private readonly Dictionary<TownTarget, Control> controls = new Dictionary<TownTarget, Control>();
+        private readonly Dictionary<TownTarget, TownTarget> trains = new Dictionary<TownTarget, TownTarget>();
+        private readonly Dictionary<double, double> hintUntil = new Dictionary<double, double>();
+        private readonly List<double> hintSizes = new List<double>();
+        private readonly List<double> hintDistances = new List<double>();
         private RoundPhase resumePhase;
-        private double lastSwallow, visualTime, noticeUntil;
-        private string notice;
-        private int stamp;
+        private double lastSwallow, visualTime, noticeUntil, journeyNoticeUntil, latestHintUntil;
+        private string notice, journeyNotice;
+        private int stamp, nextHint;
 
         public readonly TownTarget[] Targets;
         public double X { get; internal set; }
@@ -53,12 +57,17 @@ namespace BlackHole
         public double Time { get; internal set; }
         public double Remaining { get { return data.roundSeconds - Time; } }
         public double Impact { get; private set; }
+        public double Pulse { get; private set; }
         public int Combo { get; private set; }
         public int Score { get; private set; }
         public int Count { get; private set; }
         public int ActiveFalls { get { return falling.Count; } }
+        internal List<TownTarget> FallingTargets { get { return falling; } }
         public RoundPhase Phase { get; private set; }
         public string Notice { get { return visualTime < noticeUntil ? notice : ""; } }
+        public string JourneyNotice { get { return Time < journeyNoticeUntil ? journeyNotice : ""; } }
+        public double HintOpacity { get { return Clamp((latestHintUntil - visualTime) / .26, 0, 1); } }
+        public MilestoneData LastUnlocked { get; private set; }
         public event Action<TownTarget> Captured;
 
         public TownWorld(TownData data)
@@ -68,12 +77,21 @@ namespace BlackHole
             grid = new List<TownTarget>[cells * cells];
             for (int i = 0; i < grid.Length; i++) grid[i] = new List<TownTarget>();
             Targets = new TownTarget[data.targets.Length];
+            var diameters = new HashSet<double>();
             for (int i = 0; i < Targets.Length; i++)
             {
                 var target = new TownTarget(data.targets[i]);
                 Targets[i] = target;
                 if (target.Data.route != null && target.Data.route.length > 0) moving.Add(target);
+                if (!target.Data.decorative) diameters.Add(target.Data.diameter);
             }
+            foreach (var train in moving)
+            {
+                if (train.Data.guideway == null) continue;
+                foreach (int id in train.Data.guideway) trains.Add(Targets[id], train);
+            }
+            hintSizes.AddRange(diameters);
+            hintSizes.Sort();
             foreach (var spec in data.interactions)
             {
                 var interaction = new Interaction { Data = spec };
@@ -87,16 +105,21 @@ namespace BlackHole
             Reset();
         }
 
-        public void Reset()
+        public void Reset(bool maximum = false)
         {
             X = data.startX;
             Z = data.startZ;
-            Radius = data.startRadius;
-            Mass = Time = visualTime = noticeUntil = Impact = 0;
+            Radius = maximum ? data.maxRadius : data.startRadius;
+            Mass = maximum ? Math.Ceiling((data.maxRadius * data.maxRadius - data.startRadius * data.startRadius) / .085) : 0;
+            Time = visualTime = noticeUntil = journeyNoticeUntil = Impact = Pulse = latestHintUntil = 0;
             stamp = Score = Count = Combo = 0;
             lastSwallow = -10;
             Phase = resumePhase = RoundPhase.Ready;
-            notice = "";
+            notice = journeyNotice = "";
+            nextHint = 0;
+            while (nextHint < hintSizes.Count && hintSizes[nextHint] <= Radius * 2) nextHint++;
+            hintUntil.Clear();
+            LastUnlocked = null;
             stages.Clear();
             falling.Clear();
             leaning.Clear();
@@ -164,6 +187,8 @@ namespace BlackHole
             if (Phase == RoundPhase.Paused || Phase == RoundPhase.Results) return;
             double dt = Clamp(elapsed, 0, .05);
             visualTime += dt;
+            Pulse *= Math.Exp(-4 * dt);
+            if (Pulse < .001) Pulse = 0;
             Impact *= Math.Exp(-7 * dt);
             if (Impact < .001) Impact = 0;
             if (Phase == RoundPhase.Ready) return;
@@ -177,7 +202,20 @@ namespace BlackHole
                     foreach (var target in moving)
                     {
                         if (target.State != TargetState.Standing || target.Scripted) continue;
-                        target.MoveOnRoute(target.HasJourney ? Time : visualTime);
+                        if (target.Data.guideway != null && target.Data.guideway.Length != 0)
+                            target.MoveOnGuideway(Targets, dt);
+                        else
+                        {
+                            bool wasPresent = target.Present;
+                            bool journey = target.HasJourney;
+                            target.MoveOnRoute(journey ? Time : visualTime);
+                            if (journey && !wasPresent && target.Present &&
+                                !string.IsNullOrEmpty(target.Route.journey.announcement))
+                            {
+                                journeyNotice = target.Route.journey.announcement;
+                                journeyNoticeUntil = Time + 2.6;
+                            }
+                        }
                         Index(target);
                     }
                     double lastX = X, lastZ = Z;
@@ -198,8 +236,22 @@ namespace BlackHole
                 FinishCapture(target);
             }
             double goal = Math.Min(data.maxRadius, Math.Sqrt(data.startRadius * data.startRadius + .085 * Mass));
+            double oldDiameter = Radius * 2;
             Radius += (goal - Radius) * (1 - Math.Exp(-12 * dt));
             if (goal - Radius < .002) Radius = goal;
+            while (nextHint < hintSizes.Count && hintSizes[nextHint] <= Radius * 2)
+            {
+                latestHintUntil = visualTime + 1.1;
+                hintUntil[hintSizes[nextHint++]] = latestHintUntil;
+            }
+            foreach (var milestone in data.milestones)
+            {
+                if (oldDiameter < milestone.diameter && Radius * 2 >= milestone.diameter)
+                {
+                    LastUnlocked = milestone;
+                    Pulse = 1;
+                }
+            }
             if (Phase == RoundPhase.Settling && falling.Count == 0) Phase = RoundPhase.Results;
         }
 
@@ -377,7 +429,7 @@ namespace BlackHole
                 double relativeX = holeX - target.X, relativeZ = holeZ - target.Z;
                 double distance = Distance(relativeX, relativeZ);
                 double span = Math.Max(form.width, form.length);
-                if (distance > Radius + span * .35) continue;
+                if (distance > Radius + span * .35 || OccupiedTrack(target)) continue;
                 target.Stamp = stamp;
                 double forwardX = Math.Sin(target.Yaw) * form.length * .33;
                 double forwardZ = Math.Cos(target.Yaw) * form.length * .33;
@@ -412,6 +464,41 @@ namespace BlackHole
                 }
                 RemoveAtSwap(leaning, i);
             }
+        }
+
+        private bool OccupiedTrack(TownTarget target)
+        {
+            TownTarget train;
+            return trains.TryGetValue(target, out train) && train.State == TargetState.Standing &&
+                Distance(train.X - target.X, train.Z - target.Z) <= (train.Data.length + target.Data.length) * .5 + .16;
+        }
+
+        internal void CollectNewlyEdible(List<TownTarget> output, int limit)
+        {
+            output.Clear();
+            hintDistances.Clear();
+            if (Phase != RoundPhase.Running || HintOpacity == 0) return;
+            double reach = Radius + 5.6, maxDistance = reach * reach;
+            int maxX = Cell(X + reach), maxZ = Cell(Z + reach);
+            for (int z = Cell(Z - reach); z <= maxZ; z++)
+                for (int x = Cell(X - reach); x <= maxX; x++)
+                    foreach (var target in grid[x + z * cells])
+                    {
+                        double expiry;
+                        if (!hintUntil.TryGetValue(target.Data.diameter, out expiry) || expiry <= visualTime || OccupiedTrack(target)) continue;
+                        double dx = target.X - X, dz = target.Z - Z;
+                        double distance = dx * dx + dz * dz;
+                        if (distance > maxDistance || (output.Count == limit && distance >= hintDistances[limit - 1])) continue;
+                        int insert = hintDistances.Count;
+                        while (insert > 0 && distance < hintDistances[insert - 1]) insert--;
+                        output.Insert(insert, target);
+                        hintDistances.Insert(insert, distance);
+                        if (output.Count > limit)
+                        {
+                            output.RemoveAt(limit);
+                            hintDistances.RemoveAt(limit);
+                        }
+                    }
         }
 
         private int Cell(double value) { return (int)Clamp(Math.Floor(value / CellSize) + cells / 2, 0, cells - 1); }

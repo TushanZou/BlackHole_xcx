@@ -1,16 +1,44 @@
 using System;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Web.Script.Serialization;
 using BlackHole;
 
 public static class TownParity
 {
+    public sealed class Fixture { public MapFixture[] maps; }
+    public sealed class MapFixture
+    {
+        public string id;
+        public Checkpoint[] checkpoints;
+        public InteractionFixture[] interactions;
+    }
+    public sealed class InteractionFixture
+    {
+        public string name;
+        public Stop[] stops;
+    }
+    public sealed class Stop
+    {
+        public double x, z;
+        public int frames, score;
+        public string notice;
+        public TargetSnapshot[] targets;
+    }
+    public sealed class TargetSnapshot
+    {
+        public int index;
+        public double x, y, z, yaw, pitch;
+        public bool present;
+        public string state;
+    }
     public sealed class Checkpoint
     {
         public int frame, score, count, activeFalls;
-        public string phase;
+        public string phase, notice;
         public double x, z, time, mass, radius;
+        public TargetSnapshot[] moving;
     }
 
     private static void Check(bool condition, string message)
@@ -23,8 +51,33 @@ public static class TownParity
     public static void Main(string[] args)
     {
         var json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
-        var data = json.Deserialize<TownData>(File.ReadAllText(args[0]));
-        var fixture = json.Deserialize<Checkpoint[]>(File.ReadAllText(args[1]));
+        var fixture = json.Deserialize<Fixture>(File.ReadAllText(args[1]));
+        Check(fixture.maps.Length == 11 && fixture.maps.Select(map => map.id).Distinct().Count() == 11,
+            "All eleven maps must have distinct Cocos replays.");
+        foreach (var map in fixture.maps)
+        {
+            TownData data;
+            using (var file = File.OpenRead(Path.Combine(args[0], map.id + ".bytes")))
+            using (var gzip = new GZipStream(file, CompressionMode.Decompress))
+            using (var reader = new StreamReader(gzip))
+                data = json.Deserialize<TownData>(reader.ReadToEnd());
+            Check(data.schema == 2 && data.id == map.id, "Map data schema or ID: " + map.id);
+            CheckGeometry(data);
+            CheckReplay(data, map.checkpoints);
+            CheckInteractions(data, map.interactions);
+            if (map.id == "town")
+            {
+                CheckShortcut(data, new TownWorld(data));
+                CheckEmptyRoutes(data);
+            }
+            if (map.id == "farm" || map.id == "cyberpunk") CheckStress(data);
+            Console.WriteLine(map.id + ": " + map.checkpoints.Length + " round checkpoints, " +
+                map.interactions.Length + " interactions, " + data.targets.Length + " objects");
+        }
+    }
+
+    private static void CheckReplay(TownData data, Checkpoint[] fixture)
+    {
         var world = new TownWorld(data);
         world.Start();
         int frame = 0;
@@ -39,17 +92,72 @@ public static class TownParity
                 double travel = data.moveSpeed * Math.Min(dt, .05);
                 world.Step(dt, x * travel, z * travel);
             }
-            Check(Near(world.X, point.x) && Near(world.Z, point.z), "Position at frame " + frame);
-            Check(Near(world.Time, point.time) && Near(world.Radius, point.radius), "Clock and radius at frame " + frame);
+            string context = data.id + " frame " + frame;
+            Check(Near(world.X, point.x) && Near(world.Z, point.z), "Position at " + context);
+            Check(Near(world.Time, point.time) && Near(world.Radius, point.radius), "Clock and radius at " + context);
             Check(world.Count == point.count && world.Score == point.score && Near(world.Mass, point.mass),
-                "Capture results at frame " + frame);
+                "Capture results at " + context);
             Check(world.ActiveFalls == point.activeFalls && world.Phase.ToString().ToLowerInvariant() == point.phase,
-                "Round state at frame " + frame);
+                "Round state at " + context);
+            Check(world.JourneyNotice == point.notice, "Route notice at " + context);
+            foreach (var expected in point.moving) CheckTarget(world, expected, context, false);
         }
-        Check(world.Phase == RoundPhase.Results && world.Count > 0, "Replay must cover captures and finish the round");
-        Console.WriteLine("Matched " + fixture.Length + " Cocos replay checkpoints through round results.");
-        CheckShortcut(data, world);
-        CheckEmptyRoutes(data);
+        Check(world.Phase == RoundPhase.Results && world.Count > 0, "Replay must cover captures and finish: " + data.id);
+    }
+
+    private static void CheckTarget(TownWorld world, TargetSnapshot part, string context, bool checkElevation)
+    {
+        var target = world.Targets[part.index];
+        Check(Near(target.X, part.x) && Near(target.Z, part.z) && Near(target.Yaw, part.yaw) &&
+            (!checkElevation || (Near(target.Y, part.y) && Near(target.Pitch, part.pitch))),
+            "Target transform: " + context + ", " + part.index + " " + target.Data.label);
+        Check(target.Present == part.present && target.State.ToString().ToLowerInvariant() == part.state,
+            "Target presence: " + context + ", " + part.index + " " + target.Data.label);
+    }
+
+    private static void CheckInteractions(TownData data, InteractionFixture[] scenarios)
+    {
+        Check(scenarios.Length == data.interactions.Length, "Every interaction needs a reference replay.");
+        var world = new TownWorld(data);
+        foreach (var scenario in scenarios)
+        {
+            world.Reset();
+            world.Start();
+            foreach (var point in scenario.stops)
+            {
+                world.X = point.x;
+                world.Z = point.z;
+                for (int frame = 0; frame < point.frames; frame++) world.Step(.025, 0, 0);
+                Check(world.Notice == point.notice && world.Score == point.score, "Interaction notice or score: " + scenario.name);
+                foreach (var target in point.targets) CheckTarget(world, target, scenario.name, true);
+            }
+        }
+    }
+
+    private static void CheckGeometry(TownData data)
+    {
+        foreach (var mesh in new[] { data.ground }.Concat(data.meshes))
+        {
+            int vertices = mesh.positions.Length / 3;
+            Check(vertices > 0 && mesh.normals.Length == vertices * 3 && mesh.colors.Length == vertices * 4 &&
+                mesh.indices.Length % 3 == 0 && Array.TrueForAll(mesh.indices, i => i >= 0 && i < vertices),
+                "Invalid geometry in map " + data.id);
+        }
+        Check(Array.TrueForAll(data.targets, target => target.mesh >= 0 && target.mesh < data.meshes.Length),
+            "Invalid object mesh ID: " + data.id);
+    }
+
+    private static void CheckStress(TownData data)
+    {
+        var world = new TownWorld(data);
+        var diag = new TownDiagnostics(data, world, true);
+        const double dt = 1d / 60;
+        for (int frame = 0; frame < 970 && !diag.Finished; frame++)
+        {
+            diag.Advance(world, dt);
+            diag.Record(world, dt, 0, false, false);
+        }
+        Check(diag.Finished && diag.Report().Any(row => row.Contains("已覆盖")), "Stress route must cover " + data.id);
     }
 
     private static void CheckEmptyRoutes(TownData data)

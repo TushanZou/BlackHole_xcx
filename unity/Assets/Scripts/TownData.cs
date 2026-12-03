@@ -6,6 +6,8 @@ namespace BlackHole
     public sealed class TownData
     {
         public int schema;
+        public string id;
+        public int sky, rim;
         public double limit, scale, startX, startZ, roundSeconds, maxRadius, startRadius, moveSpeed;
         public float[] cameraOffset;
         public float halfHeight;
@@ -14,7 +16,30 @@ namespace BlackHole
         public TargetData[] targets;
         public InteractionData[] interactions;
         public int[] barriers;
+        public MilestoneData[] milestones;
+        public WaypointData[] stressRoute;
+        public string[] stressTargets;
     }
+
+    [Serializable]
+    public sealed class MapCatalog { public MapChoice[] maps; }
+
+    [Serializable]
+    public sealed class MapChoice
+    {
+        public string id, name, detail;
+        public int accent;
+    }
+
+    [Serializable]
+    public sealed class MilestoneData
+    {
+        public string label;
+        public double diameter;
+    }
+
+    [Serializable]
+    public sealed class WaypointData { public double x, z; }
 
     [Serializable]
     public sealed class MeshData
@@ -27,10 +52,11 @@ namespace BlackHole
     public sealed class TargetData
     {
         public int mesh;
-        public string label, kind, fallStyle;
+        public string label, kind, shape, fallStyle;
         public bool decorative, hidden, vehicle;
         public double x, z, yaw, pivotY, diameter, mass, width, length, height, duration;
         public RouteData route;
+        public int[] guideway;
     }
 
     [Serializable]

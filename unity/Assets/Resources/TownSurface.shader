@@ -5,12 +5,20 @@ Shader "BlackHole/Town Surface"
         _Ground ("Ground", Float) = 0
         _Drop ("Falling target", Float) = 0
         _Interior ("Hole interior", Float) = 0
+        [HideInInspector] _Hint ("Outline", Float) = 0
+        [HideInInspector] _Cull ("Cull", Float) = 2
+        [HideInInspector] _ZWrite ("ZWrite", Float) = 1
+        [HideInInspector] _SrcBlend ("SrcBlend", Float) = 1
+        [HideInInspector] _DstBlend ("DstBlend", Float) = 0
     }
     SubShader
     {
         Tags { "RenderType"="Opaque" }
         Pass
         {
+            Cull [_Cull]
+            ZWrite [_ZWrite]
+            Blend [_SrcBlend] [_DstBlend]
             CGPROGRAM
             #pragma vertex Vert
             #pragma fragment Frag
@@ -21,7 +29,8 @@ Shader "BlackHole/Town Surface"
             float4 _TownHole;
             float4 _TownEyeSlope;
             float _TownMapLimit;
-            half _Ground, _Drop, _Interior;
+            half3 _TownRim;
+            half _Ground, _Drop, _Interior, _Hint, _TownHintOpacity;
 
             struct Vertex
             {
@@ -58,6 +67,7 @@ Shader "BlackHole/Town Surface"
 
             half4 Frag(Varyings input) : SV_Target
             {
+                if (_Hint > .5) return half4(1, .87, .44, _TownHintOpacity * .85);
                 float2 delta = input.world.xz - _TownHole.xy;
                 float radius = _TownHole.z;
                 float2 aperture = delta - input.world.y * _TownEyeSlope.xy;
@@ -82,8 +92,9 @@ Shader "BlackHole/Town Surface"
                     half ripple = _TownHole.w * (1 - smoothstep(.02, .11, abs(edge - rim - .16)));
                     float2 tile = floor(input.world.xz * 34);
                     half grain = frac(dot(tile, float2(.2911, .3583)) + frac(dot(tile, float2(.0671, .1137))) * 5.73);
-                    color *= (.974 + grain * .052) * (1 - shadow * .20);
-                    color = lerp(color, half3(.49, .85, .73), rimMask * .82);
+                    half textureDetail = 1 - smoothstep(.35, 1.2, 34 * max(fwidth(input.world.x), fwidth(input.world.z)));
+                    color *= (1 + (grain - .5) * .052 * textureDetail) * (1 - shadow * .20);
+                    color = lerp(color, _TownRim, rimMask * .82);
                     color = lerp(color, half3(.87, .96, .74), ripple * .35);
                 }
                 return half4(color, 1);
