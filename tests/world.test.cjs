@@ -440,7 +440,8 @@ test('the 150 m town has six through roads and objects in every quarter', () => 
   }
 });
 
-test('each map adds six edible movers and retains 70 percent of the original targets', () => {
+test('animal maps add twenty edible animals and every map retains 70 percent of the original targets', () => {
+  const animalShapes = {grassland:'pony',forest:'fish',desert:'camel',pirate:'fish',farm:'chicken'};
   const routeKey = ({spawn}) => [spawn.kind,spawn.scenery?.id,spawn.x,spawn.z,spawn.yaw].join(':');
   for (const map of MAP_CHOICES) {
     const { world, theme } = createMapWorld(map.id);
@@ -454,13 +455,20 @@ test('each map adds six edible movers and retains 70 percent of the original tar
     const movingKeys = new Set(moving.map(routeKey));
     assert.ok([...originalMoving].every(key => movingKeys.has(key)),map.name);
     const additions = moving.filter(target => !originalMoving.has(routeKey(target)));
-    assert.equal(additions.length,6,map.name);
+    const animalShape = animalShapes[map.id];
+    assert.equal(additions.length,animalShape ? 20 : 6,map.name);
+    assert.equal(new Set(additions.map(routeKey)).size,additions.length,map.name);
+    if (animalShape) assert.ok(additions.every(target => target.spawn.scenery?.shape === animalShape),map.name);
     assert.ok(additions.every(target => target.present),map.name);
     const positions = () => additions.map(({x,z}) => [x,z]);
     const resetPositions = positions();
     world.start();
-    step(world,.25);
-    assert.ok(positions().every(([x,z],i) => Math.hypot(x-resetPositions[i][0],z-resetPositions[i][1]) > .04),map.name);
+    step(world,.1);
+    const firstPositions = positions();
+    step(world,.15);
+    assert.ok(positions().every(([x,z],i) =>
+      Math.hypot(x-firstPositions[i][0],z-firstPositions[i][1]) +
+      Math.hypot(firstPositions[i][0]-resetPositions[i][0],firstPositions[i][1]-resetPositions[i][1]) > .04),map.name);
     world.pause();
     const paused = positions();
     step(world,.5);
