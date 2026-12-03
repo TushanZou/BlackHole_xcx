@@ -5,7 +5,7 @@ namespace BlackHole
     [RequireComponent(typeof(Camera), typeof(AudioSource))]
     public sealed class TownGame : MonoBehaviour
     {
-        [SerializeField] private Font interfaceFont;
+        [SerializeField] private Font interfaceFont = null;
 
         private const string ScoreKey = "old-town-hole.score.v1";
         private const string MuteKey = "old-town-hole.mute.v1";
@@ -16,7 +16,7 @@ namespace BlackHole
         private TownView view;
         private TownHud hud;
         private AudioSource audioSource;
-        private AudioClip light, heavy;
+        private AudioClip lightSwallow, heavySwallow;
         private int pointer = NoPointer, best;
         private Vector2 origin, direction;
         private bool muted, skipFrame, resumeAfterFocus;
@@ -47,8 +47,8 @@ namespace BlackHole
             view = new TownView(GetComponent<Camera>(), data);
             hud = new TownHud(interfaceFont);
             audioSource = GetComponent<AudioSource>();
-            light = Resources.Load<AudioClip>("Generated/swallow-light");
-            heavy = Resources.Load<AudioClip>("Generated/swallow-heavy");
+            lightSwallow = Resources.Load<AudioClip>("Generated/swallow-light");
+            heavySwallow = Resources.Load<AudioClip>("Generated/swallow-heavy");
             best = PlayerPrefs.GetInt(ScoreKey, 0);
             muted = PlayerPrefs.GetInt(MuteKey, 0) != 0;
         }
@@ -140,7 +140,7 @@ namespace BlackHole
 
         private void PlaySwallow(TownTarget target)
         {
-            var clip = target.Data.mass >= 8 ? heavy : light;
+            var clip = target.Data.mass >= 8 ? heavySwallow : lightSwallow;
             if (!muted && clip != null) audioSource.PlayOneShot(clip);
         }
 
