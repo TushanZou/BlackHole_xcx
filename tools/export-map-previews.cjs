@@ -3,15 +3,20 @@ const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const { registerHooks } = require('node:module');
+const { parseArgs } = require('node:util');
 
 const root = path.join(__dirname, '..');
-const output = path.join(root, 'map-previews');
+const { values: options } = parseArgs({
+  options: { map: { type: 'string' }, output: { type: 'string' }, view: { type: 'string' } },
+});
+const output = options.output ? path.resolve(options.output) : path.join(root, 'map-previews');
 const manifestFile = path.join(output, '.manifest.json');
 const digest = value => createHash('sha256').update(value).digest('hex');
 const views = [
-  { suffix: '', renderer: path.join(__dirname, 'render-map-preview.py'), queue: [] },
-  { suffix: '-game', renderer: path.join(__dirname, 'render-game-map.py'), queue: [] },
-];
+  { name: 'annotated', suffix: '', renderer: path.join(__dirname, 'render-map-preview.py'), queue: [] },
+  { name: 'game', suffix: '-game', renderer: path.join(__dirname, 'render-game-map.py'), queue: [] },
+].filter(view => !options.view || view.name === options.view);
+if (!views.length) throw new Error('Unknown map preview view: ' + options.view);
 
 const resolution = registerHooks({
   resolve(specifier, context, next) {
@@ -33,6 +38,8 @@ const { MAP_CHOICES, THEME_CELL, CYBER_RAIL_LINES } = require('../game-src/scrip
 const { themeGround, sceneryGeometry, sceneryMeshKey } = require('../game-src/scripts/ThemeGeometry.ts');
 const { LIMIT, MAP_SCALE, START_X, START_Z, radiusFor, types } = require('../game-src/scripts/World.ts');
 resolution.deregister();
+const choices = MAP_CHOICES.filter(choice => !options.map || choice.id === options.map);
+if (!choices.length) throw new Error('Unknown map: ' + options.map);
 
 function mapData(choice, game) {
   const { world, theme, interactions } = createMapWorld(choice.id);
@@ -94,11 +101,11 @@ function mapData(choice, game) {
 let prior = {};
 try { prior = JSON.parse(fs.readFileSync(manifestFile, 'utf8')); }
 catch (err) { if (err.code !== 'ENOENT' && !(err instanceof SyntaxError)) throw err; }
-const manifest = {};
+const manifest = options.map || options.view ? { ...prior } : {};
 
 for (const { suffix, renderer, queue } of views) {
   const rendererHash = digest(fs.readFileSync(renderer, 'utf8') + '\0' + (suffix ? '' : (process.env.BLACKHOLE_MAP_FONT ?? '')));
-  for (const choice of MAP_CHOICES) {
+  for (const choice of choices) {
     const data = mapData(choice, Boolean(suffix));
     const id = choice.id + suffix;
     const key = digest(rendererHash + JSON.stringify(data));
@@ -115,7 +122,7 @@ for (const { suffix, renderer, queue } of views) {
 
 const pending = views.reduce((count, view) => count + view.queue.length, 0);
 if (pending === 0) {
-  console.log(`Map PNGs are up to date (${MAP_CHOICES.length * views.length} files).`);
+  console.log(`Map PNGs are up to date (${choices.length * views.length} files).`);
 } else {
   fs.mkdirSync(output, { recursive: true });
   const staging = fs.mkdtempSync(path.join(output, '.render-'));
