@@ -701,7 +701,7 @@ test('land ends at the waterline and raised bridges connect dry approaches', () 
   }
 
   for (const [id,x,z,color] of [
-    ['forest',-75.75,-92.75,0x8C8264], ['pirate',-98.25,-29.25,0xEAD7A5], ['pirate',17.6,-8,0xAD865E],
+    ['forest',-75.75,-92.75,0x8C8264], ['pirate',-98.25,-29.25,0xEAD7A5], ['pirate',28,-4,0xAD865E],
     ['snow',-32.25,-95.75,0xBBCDD0], ['ruins',15.25,78.25,0xA8A58C],
     ['cyberpunk',70,56,0x596777],
   ]) {
@@ -729,6 +729,11 @@ test('land ends at the waterline and raised bridges connect dry approaches', () 
   assert.equal(pierIsland[0]?.color,0x756D60);
   assert.ok(pierIsland.every(hit => hit.color !== pirate.ground));
   assert.ok(dryPirate(...interactionLot(pirate.id).slice(0,4)));
+  assert.ok(layers(pirate.id,-84,11.8).some(hit => hit.color === 0x76837D));
+  assert.ok(layers(pirate.id,-84,12.4).every(hit => hit.color !== 0x76837D));
+  const dockFloor = districtAt(pirate,0,1).floor;
+  assert.ok(layers(pirate.id,-74.7,-49).some(hit => hit.color === dockFloor && Math.abs(hit.height-.0062) < 1e-8));
+  assert.ok(layers(pirate.id,-73.8,-49).every(hit => hit.color !== dockFloor || Math.abs(hit.height-.0062) > 1e-8));
   for (const point of [[-84,-29],[-57,-21],[-2,-25],[28,0],[53,31],[80,38],[87,47]]) {
     assert.ok(dryPirate(...point,0,0),`island at ${point}`);
     const hits = layers(pirate.id,...point);
@@ -748,8 +753,8 @@ test('land ends at the waterline and raised bridges connect dry approaches', () 
   const bridges = [
     ['grassland',[12.5,9],...WATER_BRIDGES.grassland[0],theme => theme.landform.bed],
     ['forest',[-52.4,-35.2],...WATER_BRIDGES.forest[0],theme => theme.terrain],
-    ['pirate',[-41.5,11],[-49,11],[-34,11],theme => theme.ground],
-    ['pirate',[70.75,39.55],[66.25,29.9],[74.6,47.8],theme => theme.landform.bed],
+    ['pirate',[-41.5,11],...WATER_BRIDGES.pirate[0],theme => theme.ground],
+    ['pirate',[71.5,41.15],...WATER_BRIDGES.pirate[1],theme => theme.landform.bed],
     ['snow',[-83.7,8.3],...WATER_BRIDGES.snow[0],theme => theme.terrain],
     ['snow',[41,-7],...WATER_BRIDGES.snow[1],theme => theme.landform.bed],
     ['volcano',[-37.9,38.7],[-40.8,41.9],[-35,35.5],theme => theme.landform.bed],
@@ -788,20 +793,25 @@ test('land ends at the waterline and raised bridges connect dry approaches', () 
     }
   }
 
-  for (const theme of [themeFor('grassland'),forest,snow,ruins]) {
+  for (const theme of [themeFor('grassland'),forest,pirate,snow,ruins]) {
     const dry = themeShoreline(theme);
+    const halfWidth = theme.id === 'pirate' ? 1.9 : 1.275;
     for (const path of theme.paths) {
       for (let i=1; i<path.length; i++) {
         const from = path[i-1], to = path[i];
         if (WATER_BRIDGES[theme.id].some(([start,end]) => from === start && to === end)) continue;
         const [dx,dz] = [to[0]-from[0],to[1]-from[1]];
         const point = t => [from[0]+dx*t,from[1]+dz*t];
-        const steps = Math.ceil(Math.hypot(dx,dz)*2);
+        const length = Math.hypot(dx,dz), steps = Math.ceil(length*2);
         for (let step=0; step<=steps; step++) {
-          assert.ok(dry(...point(step/steps),1.275,1.275),`${theme.id} trail has a dry footprint from ${from} to ${to}`);
+          assert.ok(dry(...point(step/steps),halfWidth,halfWidth),`${theme.id} trail has a dry footprint from ${from} to ${to}`);
         }
-        assert.ok(layers(theme.id,...point(.5)).some(hit => hit.color === theme.path && hit.height > 0),
-          `${theme.id} trail is rendered from ${from} to ${to}`);
+        const [x,z] = point(.5);
+        for (const side of theme.id === 'pirate' ? [-1.75,0,1.75] : [0]) {
+          const hits = layers(theme.id,x+dz*side/length,z-dx*side/length);
+          assert.ok(hits.some(hit => hit.color === theme.path && hit.height > 0),
+            `${theme.id} trail is rendered from ${from} to ${to} at offset ${side}`);
+        }
       }
     }
   }

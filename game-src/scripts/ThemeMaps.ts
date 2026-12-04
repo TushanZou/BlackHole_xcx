@@ -27,6 +27,8 @@ export type MapChoice = { id: string; name: string; detail: string; accent: numb
 
 const GRASSLAND_BRIDGE = [[6,9],[19,9]] as const;
 const FOREST_BRIDGE = [[-64,-41.75],[-40.2,-28.3]] as const;
+const PIRATE_WEST_BRIDGE = [[-51.5,11],[-31.5,11]] as const;
+const PIRATE_EAST_BRIDGE = [[66.25,29.9],[76.75,52.4]] as const;
 const SNOW_LAKE_BRIDGE = [[-96,6.32],[-71,10.32]] as const;
 const SNOW_GLACIER_BRIDGE = [[35,-7],[48,-7]] as const;
 const RUINS_BRIDGE = [[32,32],[45,32]] as const;
@@ -50,7 +52,7 @@ export const DESERT_CROSSINGS = [1,3,5].map(index => {
 export const WATER_BRIDGES: Partial<Record<ThemeId, readonly (readonly [Point,Point])[]>> = {
   grassland: [GRASSLAND_BRIDGE],
   forest: [FOREST_BRIDGE],
-  pirate: [[[-49,11],[-34,11]],[[66.25,29.9],[74.6,47.8]]],
+  pirate: [PIRATE_WEST_BRIDGE,PIRATE_EAST_BRIDGE],
   snow: [SNOW_LAKE_BRIDGE,SNOW_GLACIER_BRIDGE],
   volcano: [[[-40.8,41.9],[-35,35.5]]],
   ruins: [RUINS_BRIDGE],
@@ -117,7 +119,16 @@ const TEMPLATES: ThemeTemplate[] = [
     id: 'pirate', name: '海盗湾',
     ground: 0x5EA6A0, patch: 0xD9C189, terrain: 0x46868D, path: 0xAD865E, sky: 0x8BC7C0, accent: 0xF0CD89,
     rows: ['aa~baa*','aba~aba','aa~a~aa','aabsaba','a~ab~ab','baab~aa','a*~aaba'],
-    paths: [[[-100,11],[-42,11],[-10,11],[16,-8],[48,-8],[75,18],[98,18]], [[-55,-95],[-55,-37],[-42,-12],[-42,45],[-54,69],[-54,100]], [[57,-100],[57,10],[77,53],[77,100]]],
+    paths: [
+      [[-93,2],[-84,5],[-76,2]],
+      [[-63,1],[-57,6],[-53.7,11],...PIRATE_WEST_BRIDGE,[-27,11],[-22,4]],
+      [[-8,6],[0,1],[8,-5]], [[20,-5],[28,-4],[36,-2]], [[49,-7],[56,0],[63,6]], [[77,26],[84,28],[91,26]],
+      [[-56,-92],[-55,-77]], [[-55,-64],[-55,-49]], [[-56,-37],[-55,-29],[-51,-21]],
+      [[-34,24],[-28,28],[-23,34]], [[-49,51],[-55,57],[-57,63]], [[-55,77],[-55,91]],
+      [[57,-93],[56,-77]], [[56,-64],[56,-48]], [[56,-36],[56,-20]], [[57,-8],[56,9]],
+      [[53,21],[57,26],[64.85,26.9],...PIRATE_EAST_BRIDGE,[78.15,55.4],[81,56],[84,63]],
+      [[83,76],[84,92]],
+    ],
     props: [
       ['贝壳碎片','rock',0xE8C1A7,0xF5E5C9], ['绳索桶','drum',0x987153,0xD4AD73],
       ['藏宝箱','crate',0xAD7548,0xF1C972], ['码头灯','lantern',0x79584D,0xF3BF68],

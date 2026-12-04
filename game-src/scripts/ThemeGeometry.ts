@@ -535,7 +535,7 @@ export function themeGround(theme: ThemeMap) {
         break;
       case 'dock':
         for (const offset of [-7,7]) {
-          g.plane(x,.0062,z+offset,22,4.8,floor);
+          g.plane(x,.0062,z+offset,pirate ? 19 : 22,4.8,floor);
           for (let i=-4; i<=4; i++) g.plane(x+i*2.2,.007,z+offset,.10,4.6,theme.path);
         }
         g.plane(x,.0065,z,3.8,13.6,floor);
@@ -580,7 +580,7 @@ export function themeGround(theme: ThemeMap) {
               desert ? 0xAFB184 : farm ? (dz%8 ? 0xB392BD : 0xD5B969) : cyber ? 0x709980 : pavingTrim);
           }
         }
-        g.plane(x,.0072,z,3.2,27,desert || farm ? 0xC7B58C : 0x76837D);
+        g.plane(x,.0072,z,3.2,pirate ? 24 : 27,desert || farm ? 0xC7B58C : 0x76837D);
         g.plane(x,.0073,z,25,2.8,desert || farm ? 0xC7B58C : 0x76837D);
         break;
       case 'saltworks':
@@ -666,6 +666,10 @@ export function themeGround(theme: ThemeMap) {
           }
         }
       }
+    }
+    if (pirate && path.length > 1) {
+      const [x,z] = path[path.length-1];
+      land.disk(x,.0101,z,width/2,theme.path,12);
     }
   }
   for (const [from,to] of WATER_BRIDGES[theme.id] ?? []) {
