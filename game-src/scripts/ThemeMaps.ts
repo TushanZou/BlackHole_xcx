@@ -27,13 +27,15 @@ export type MapChoice = { id: string; name: string; detail: string; accent: numb
 
 const GRASSLAND_BRIDGE = [[6,9],[19,9]] as const;
 const FOREST_BRIDGE = [[-64,-41.75],[-40.2,-28.3]] as const;
+const SNOW_LAKE_BRIDGE = [[-96,6.32],[-71,10.32]] as const;
+const SNOW_GLACIER_BRIDGE = [[35,-7],[48,-7]] as const;
 const RUINS_BRIDGE = [[32,32],[45,32]] as const;
 const FOREST_WATER = 0x375F68;
 export const WATER_BRIDGES: Partial<Record<ThemeId, readonly (readonly [Point,Point])[]>> = {
   grassland: [GRASSLAND_BRIDGE],
   forest: [FOREST_BRIDGE],
   pirate: [[[-49,11],[-34,11]],[[66.25,29.9],[74.6,47.8]]],
-  snow: [[[-94.8,6.5],[-72.6,10.1]]],
+  snow: [SNOW_LAKE_BRIDGE,SNOW_GLACIER_BRIDGE],
   volcano: [[[-40.8,41.9],[-35,35.5]]],
   ruins: [RUINS_BRIDGE],
 };
@@ -111,7 +113,10 @@ const TEMPLATES: ThemeTemplate[] = [
     id: 'snow', name: '极光雪原',
     ground: 0xB8CFD9, patch: 0xE0E9E5, terrain: 0x77AABF, path: 0xB0B9C0, sky: 0xA7BFCF, accent: 0xDAF4F6,
     rows: ['aba~a*b','baa~~aa','abaaa~a','~basbab','aaabaa~','a*aa~ab','baa~aab'],
-    paths: [[[-98,6],[-48,14],[-11,8],[21,-12],[63,-2],[100,12]], [[-65,91],[-46,56],[-11,8],[-22,-28],[-9,-56],[33,-100]]],
+    paths: [
+      [[-98,6],...SNOW_LAKE_BRIDGE,[-48,14],[-11,8],[21,-12],...SNOW_GLACIER_BRIDGE,[63,-2],[100,12]],
+      [[-65,91],[-46,56],[-11,8],[-22,-28],[-23,-54],[-29,-76],[-40,-100]],
+    ],
     props: [
       ['雪球','rock',0xEBF4EE,0xCEDDE4], ['冰晶簇','crystal',0x83B4CC,0xD7F4E9],
       ['雪人','snowman',0xEAF0E9,0xCB806A], ['积雪松','pine',0x5E8290,0xE3F0EB],
@@ -390,7 +395,7 @@ const LANDFORMS: Partial<Record<ThemeId, Landform>> = {
     path: [[-100,14],[-73,14],[-64,20],[-43,41],[-36,43],[-17,42],[-4,40],[0,42],
       [9,44],[40,44],[54,42.5],[60,41.25],[67,41],[100,42]] },
   snow: { surface: 'glacier', width: 7.0, edge: 0xDFEDF1, bed: 0x8CBED5, trim: 0xC7E5F0,
-    path: [[-30,-100],[-9,-77],[11,-64],[32,-43],[29,-16],[13,9],[18,30],[31,52],[38,73],[32,99]] },
+    path: [[-30,-100],[-9,-77],[11,-64],[29,-47],[39,-37],[41,-12],[42,18],[42,36],[35,48],[31,52],[38,73],[32,99]] },
   volcano: { surface: 'lava', width: 5.2, edge: 0xA36A59, bed: 0xD86343, trim: 0xF3A15F,
     path: [[-73,-100],[-61,-78],[-48,-58],[-56,-39],[-51,-15],[-67,2],[-49,24],[-34,44],[-5,55],[17,63],[41,69],[68,87],[97,91]] },
   space: { surface: 'moonway', width: 6.0, edge: 0x758EA3, bed: 0x505F77, trim: 0xD9B378,
