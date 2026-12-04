@@ -688,7 +688,7 @@ test('land ends at the waterline and raised bridges connect dry approaches', () 
   assert.ok(themeShoreline(themeFor('pirate'))(...interactionLot('pirate').slice(0,4)));
 
   const bridges = [
-    ['grassland',[15.45,16.845],[10.5,16.35],[20.4,17.34],theme => theme.landform.bed],
+    ['grassland',[12.5,9],...WATER_BRIDGES.grassland[0],theme => theme.landform.bed],
     ['forest',[-52.4,-35.2],...WATER_BRIDGES.forest[0],theme => theme.terrain],
     ['pirate',[-41.5,11],[-49,11],[-34,11],theme => theme.ground],
     ['pirate',[70.75,39.55],[66.25,29.9],[74.6,47.8],theme => theme.landform.bed],
@@ -718,19 +718,21 @@ test('land ends at the waterline and raised bridges connect dry approaches', () 
     assert.ok(water.every(hit => Math.abs(hit.height-waterLevel) < 1e-8), `forest water level at ${point}`);
   }
 
-  const dryForest = themeShoreline(forest);
-  for (const path of forest.paths) {
-    for (let i=1; i<path.length; i++) {
-      const from = path[i-1], to = path[i];
-      if (WATER_BRIDGES.forest.some(([start,end]) => from === start && to === end)) continue;
-      const [dx,dz] = [to[0]-from[0],to[1]-from[1]];
-      const point = t => [from[0]+dx*t,from[1]+dz*t];
-      const steps = Math.ceil(Math.hypot(dx,dz)*2);
-      for (let step=0; step<=steps; step++) {
-        assert.ok(dryForest(...point(step/steps),1.275,1.275),`forest trail has a dry footprint from ${from} to ${to}`);
+  for (const theme of [themeFor('grassland'),forest]) {
+    const dry = themeShoreline(theme);
+    for (const path of theme.paths) {
+      for (let i=1; i<path.length; i++) {
+        const from = path[i-1], to = path[i];
+        if (WATER_BRIDGES[theme.id].some(([start,end]) => from === start && to === end)) continue;
+        const [dx,dz] = [to[0]-from[0],to[1]-from[1]];
+        const point = t => [from[0]+dx*t,from[1]+dz*t];
+        const steps = Math.ceil(Math.hypot(dx,dz)*2);
+        for (let step=0; step<=steps; step++) {
+          assert.ok(dry(...point(step/steps),1.275,1.275),`${theme.id} trail has a dry footprint from ${from} to ${to}`);
+        }
+        assert.ok(layers(theme.id,...point(.5)).some(hit => hit.color === theme.path && hit.height > 0),
+          `${theme.id} trail is rendered from ${from} to ${to}`);
       }
-      assert.ok(layers(forest.id,...point(.5)).some(hit => hit.color === forest.path && hit.height > 0),
-        `forest trail is rendered from ${from} to ${to}`);
     }
   }
 });

@@ -25,7 +25,7 @@ export type ThemeMap = Omit<ThemeTemplate, 'props'> & {
 };
 export type MapChoice = { id: string; name: string; detail: string; accent: number };
 
-const GRASSLAND_BRIDGE = [[10.5,16.35],[20.4,17.34]] as const;
+const GRASSLAND_BRIDGE = [[6,9],[19,9]] as const;
 const FOREST_BRIDGE = [[-64,-41.75],[-40.2,-28.3]] as const;
 const FOREST_WATER = 0x375F68;
 export const WATER_BRIDGES: Partial<Record<ThemeId, readonly (readonly [Point,Point])[]>> = {
