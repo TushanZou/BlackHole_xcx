@@ -3,7 +3,8 @@ import { CYBER_CANAL, CYBER_RAIL_LINES, CYBER_STREET_PAINT, DESERT_CANYON,
   DESERT_GORGE_WIDTH, DESERT_STREET_PAINT, FARM_CREEK, FARM_CREEK_WIDTH, FARM_STREET_PAINT,
   FARM_DELIVERY_ROUTE, FARM_DELIVERY_WIDTH, FARM_YARDS, RAIL_DECK, THEME_CELL, THEMES, WATER_LEVEL,
   ISLAND_RADII, POND_OFFSET, LAKE_CHANNEL_WIDTH,
-  districtAt, isSaltLake, lakeJoins, lakeOutline, patchOutline, pondOutline, ribbonOutline } from './ThemeMaps';
+  districtAt, isSaltLake, lakeJoins, lakeOutline, patchOutline, pondOutline, ribbonOutline,
+  themeBasins, waterwayOutlines } from './ThemeMaps';
 import type { ThemeMap } from './ThemeMaps';
 import type { Scenery } from './World';
 import { GROUND_SPAN, MAP_SCALE } from './World';
@@ -11,6 +12,87 @@ import { paintMapFeature } from './MapFeatures';
 import { paintInteractionLot } from './MapInteractions';
 
 type Point = readonly [number, number];
+type Bounds = readonly [number, number, number, number];
+const SHORE_EPSILON = 1e-8;
+
+function outlineBounds(points: readonly Point[]): Bounds {
+  const xs = points.map(([x]) => x), zs = points.map(([,z]) => z);
+  return [Math.min(...xs),Math.min(...zs),Math.max(...xs),Math.max(...zs)];
+}
+
+function overlaps([left,near,right,far]: Bounds, [ax,az,bx,bz]: Bounds) {
+  return right > ax && left < bx && far > az && near < bz;
+}
+
+function edgeSide([ax,az]: Point, [bx,bz]: Point, [x,z]: Point) {
+  return (bx-ax)*(z-az)-(bz-az)*(x-ax);
+}
+
+// The clockwise mask keeps its interior to the right of each edge.
+function cutOut(subject: readonly Point[], mask: readonly Point[]) {
+  const pieces: (readonly Point[])[] = [];
+  let inside = subject;
+  for (let i=0; i<mask.length; i++) {
+    const a = mask[i], b = mask[(i+1)%mask.length];
+    const nextInside: Point[] = [], outside: Point[] = [];
+    for (let j=0; j<inside.length; j++) {
+      const p = inside[j], q = inside[(j+1)%inside.length];
+      const side = edgeSide(a,b,p), nextSide = edgeSide(a,b,q);
+      if (side <= SHORE_EPSILON) nextInside.push(p);
+      if (side >= -SHORE_EPSILON) outside.push(p);
+      if (side > SHORE_EPSILON && nextSide < -SHORE_EPSILON ||
+          side < -SHORE_EPSILON && nextSide > SHORE_EPSILON) {
+        const t = side/(side-nextSide);
+        const crossing: Point = [p[0]+(q[0]-p[0])*t,p[1]+(q[1]-p[1])*t];
+        nextInside.push(crossing);
+        outside.push(crossing);
+      }
+    }
+    if (nextInside.length < 3) return [subject];
+    if (outside.length >= 3) pieces.push(outside);
+    inside = nextInside;
+  }
+  return pieces;
+}
+
+class ClippedGround extends Geometry {
+  private readonly mesh: Geometry;
+  private readonly masks: { outline: readonly Point[]; bounds: Bounds }[];
+
+  constructor(mesh: Geometry, outlines: readonly (readonly Point[])[]) {
+    super();
+    this.mesh = mesh;
+    this.masks = outlines.map(outline => ({ outline, bounds: outlineBounds(outline) }));
+  }
+
+  face(vertices: number[], color: number, walkWeight = 0, surface = 0) {
+    const outline: Point[] = [];
+    for (let i=0; i<vertices.length; i+=3) outline.push([vertices[i],vertices[i+2]]);
+    const bounds = outlineBounds(outline);
+    const masks = this.masks.filter(mask => overlaps(bounds,mask.bounds));
+    if (!masks.length) {
+      this.mesh.face(vertices,color,walkWeight,surface);
+      return;
+    }
+
+    // Match Geometry.face's fan for concave patches before cutting convex pieces.
+    const convex = outline.every((point,i) =>
+      edgeSide(point,outline[(i+1)%outline.length],outline[(i+2)%outline.length]) <= SHORE_EPSILON);
+    let pieces: (readonly Point[])[] = convex ? [outline] : outline.slice(2).map((point,i) => [outline[0],outline[i+1],point]);
+    for (const mask of masks) {
+      pieces = pieces.flatMap(piece => overlaps(outlineBounds(piece),mask.bounds) ? cutOut(piece,mask.outline) : [piece]);
+    }
+    for (const piece of pieces) {
+      if (piece === outline) {
+        this.mesh.face(vertices,color,walkWeight,surface);
+        continue;
+      }
+      const corners = piece.filter((point,i) =>
+        edgeSide(piece[(i+piece.length-1)%piece.length],point,piece[(i+1)%piece.length]) < -SHORE_EPSILON);
+      if (corners.length >= 3) this.mesh.face(corners.flatMap(([x,z]) => [x,vertices[1],z]),color,walkWeight,surface);
+    }
+  }
+}
 
 function blendColor(from: number, to: number, weight: number) {
   const mix = (shift: number) => Math.round((from >> shift & 255)*(1-weight) + (to >> shift & 255)*weight);
@@ -74,17 +156,23 @@ function farmYardGround(g: Geometry, x: number, z: number) {
 }
 
 export function themeGround(theme: ThemeMap) {
-  const g = new Geometry(MAP_SCALE);
+  const mesh = new Geometry(MAP_SCALE);
   const cyber = theme.id === 'cyberpunk';
   const desert = theme.id === 'desert';
   const farm = theme.id === 'farm';
+  const wetChannel = theme.landform && theme.landform.surface !== 'moonway' ? theme.landform : undefined;
+  const basins = wetChannel ? themeBasins(theme).flatMap(({outline,center}) =>
+    center ? outline.map((point,i) => [center,point,outline[(i+1)%outline.length]]) : [outline]) : [];
+  const land = wetChannel ? new ClippedGround(mesh,[...waterwayOutlines(wetChannel.path,wetChannel.width,14),...basins]) : mesh;
+  const channel = wetChannel ? new ClippedGround(mesh,basins) : mesh;
   const verge = GROUND_SPAN / MAP_SCALE;
-  g.plane(0,-.022,0,verge,verge,theme.ground);
+  mesh.plane(0,-.022,0,verge,verge,theme.ground);
   for (const [row, cells] of theme.rows.entries()) {
     for (let col=0; col<cells.length; col++) {
       const x = (col-3)*THEME_CELL, z = (row-3)*THEME_CELL, tile = cells[col];
       const seed = row*3.1 + col*1.7;
       if (tile === '~') {
+        const g = mesh;
         if (desert) {
           const salt = isSaltLake(row,col);
           const basin = salt ? 0xC1C8CE : 0x46988D;
@@ -117,6 +205,7 @@ export function themeGround(theme: ThemeMap) {
         }
         continue;
       }
+      const g = land;
       if (farm && farmYardGround(g,x,z)) continue;
       const { layout, floor, main, accent, col: centerCol, row: centerRow } = districtAt(theme,col,row);
       const hub = col === centerCol && row === centerRow;
@@ -318,9 +407,12 @@ export function themeGround(theme: ThemeMap) {
         g.plane(x,.0074,z,4.1,23.2,0xE5C19B);
         break;
       case 'fishPonds':
-        fillBasin(g,[x+POND_OFFSET,z],pondOutline(x,z,seed,1.15),WATER_LEVEL-.0001,0xA1BD9B);
-        fillBasin(g,[x+POND_OFFSET,z],pondOutline(x,z,seed),WATER_LEVEL,0x6CABA5);
-        for (const dz of [-6,0,6]) g.plane(x+4.45,WATER_LEVEL+.0001,z+dz,4.1,.20,0xA6CEC1);
+        fillBasin(g,[x+POND_OFFSET,z],pondOutline(x,z,seed,1.15),wetChannel ? .0005 : WATER_LEVEL-.0001,0xA1BD9B);
+        fillBasin(mesh,[x+POND_OFFSET,z],pondOutline(x,z,seed),WATER_LEVEL,0x6CABA5);
+        for (const dz of [-6,0,6]) {
+          const width = wetChannel && dz !== 0 ? 3.0 : 4.1;
+          mesh.plane(x+4.45,WATER_LEVEL+.0001,z+dz,width,.20,0xA6CEC1);
+        }
         g.plane(x-4.1,WATER_LEVEL+.0002,z,1.9,25.5,0xD0BB90);
         break;
       }
@@ -329,49 +421,52 @@ export function themeGround(theme: ThemeMap) {
   if (theme.landform) {
     const { path, width, surface, edge, bed, trim } = theme.landform;
     const level = surface === 'moonway' ? .0083 : WATER_LEVEL+.00055;
+    // Keep the bank beneath dry paving and end the channel where it meets a basin.
+    const bankLevel = wetChannel ? .0005 : level-.0002;
     for (let i=1; i<path.length; i++) {
       const a = path[i-1], b = path[i];
-      ribbon(g,a,b,level-.0002,width+2.7,edge);
-      ribbon(g,a,b,level,width,bed);
-      g.disk(a[0],level-.00016,a[1],width*.5+1.35,edge,14);
-      g.disk(a[0],level+.00005,a[1],width*.5,bed,14);
+      ribbon(land,a,b,bankLevel,width+2.7,edge);
+      ribbon(channel,a,b,level,width,bed);
+      land.disk(a[0],bankLevel+.00004,a[1],width*.5+1.35,edge,14);
+      channel.disk(a[0],level+.00005,a[1],width*.5,bed,14);
       const length = Math.hypot(b[0]-a[0],b[1]-a[1]);
       const dx = (b[0]-a[0])/length, dz = (b[1]-a[1])/length;
       for (let s=2.7; s<length-1.4; s+=surface === 'reef' ? 5.5 : 4.8) {
         const x = a[0]+dx*s, z = a[1]+dz*s;
         const reach = surface === 'glacier' ? width*.32 : width*.20;
         if (surface === 'moonway' || surface === 'lava') {
-          ribbon(g,[x-dx,z-dz],[x+dx,z+dz],level+.00025,.25,trim);
+          ribbon(channel,[x-dx,z-dz],[x+dx,z+dz],level+.00025,.25,trim);
         } else {
-          ribbon(g,[x-dz*reach,z+dx*reach],[x+dz*reach+dx*.75,z-dx*reach+dz*.75],level+.00025,.16,trim);
+          ribbon(channel,[x-dz*reach,z+dx*reach],[x+dz*reach+dx*.75,z-dx*reach+dz*.75],level+.00025,.16,trim);
         }
       }
     }
     const [x,z] = path[path.length-1];
-    g.disk(x,level-.00016,z,width*.5+1.35,edge,14);
-    g.disk(x,level+.00005,z,width*.5,bed,14);
+    land.disk(x,bankLevel+.00004,z,width*.5+1.35,edge,14);
+    channel.disk(x,level+.00005,z,width*.5,bed,14);
   }
   for (const path of theme.paths) {
     const width = cyber ? 6.0 : theme.id === 'pirate' ? 3.8 : 2.55;
     for (let i=1; i<path.length; i++) {
       const a = path[i-1], b = path[i];
-      ribbon(g,a,b,.010,width,theme.path);
-      g.disk(a[0],.0101,a[1],width/2,theme.path,12);
+      ribbon(land,a,b,.010,width,theme.path);
+      land.disk(a[0],.0101,a[1],width/2,theme.path,12);
       if (theme.id === 'pirate' || cyber || theme.id === 'space') {
         const dx = b[0]-a[0], dz = b[1]-a[1], length = Math.hypot(dx,dz);
         for (let t=1.25; t<length; t+=theme.id === 'pirate' ? 1.2 : 3.4) {
           const x = a[0]+dx*t/length, z = a[1]+dz*t/length;
           if (theme.id === 'pirate') {
-            ribbon(g,[x-dz*.47*width/length,z+dx*.47*width/length],
+            ribbon(land,[x-dz*.47*width/length,z+dx*.47*width/length],
               [x+dz*.47*width/length,z-dx*.47*width/length],.012,.08,0xD0AD7F);
           } else {
-            ribbon(g,[x-dx*.48/length,z-dz*.48/length],
+            ribbon(land,[x-dx*.48/length,z-dz*.48/length],
               [x+dx*.48/length,z+dz*.48/length],.012,.14,cyber ? 0xD2BC9F : theme.accent);
           }
         }
       }
     }
   }
+  const g = mesh;
   if (desert) {
     const gorgeLayers = [[15.8,.0126,0xBD7B56],[11.7,.0128,0x9A543E],[DESERT_GORGE_WIDTH,.013,0x70443E]] as const;
     for (const [width,y,color] of gorgeLayers) {

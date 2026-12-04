@@ -298,6 +298,34 @@ export function lakeJoins(theme: ThemeMap, row: number, col: number, bank = 0): 
   return joins;
 }
 
+export function waterwayOutlines(path: readonly Point[], width: number, sides: number): Point[][] {
+  return path.flatMap(([x,z],i) => {
+    const cap: Point[] = Array.from({ length: sides }, (_, vertex) => {
+      const angle = vertex*2*Math.PI/sides;
+      return [x+Math.cos(angle)*width/2,z-Math.sin(angle)*width/2];
+    });
+    return i ? [ribbonOutline(path[i-1],path[i],width),cap] : [cap];
+  });
+}
+
+export function themeBasins(theme: ThemeMap) {
+  const basins: { outline: Point[]; center?: Point }[] = [];
+  if (theme.id === 'space') return basins; // Lunar craters are dry terrain.
+  for (const [row, cells] of theme.rows.entries()) {
+    for (const [col, cell] of [...cells].entries()) {
+      const x = (col-3)*THEME_CELL, z = (row-3)*THEME_CELL, seed = row*3.1+col*1.7;
+      if (cell === '~') {
+        basins.push({ outline: lakeOutline(x,z,seed,theme.id === 'desert'), center: [x,z] });
+        for (const outline of lakeJoins(theme,row,col)) basins.push({ outline });
+      } else if (!(theme.id === 'farm' && Object.values(FARM_YARDS).some(([px,pz]) => x === px && z === pz)) &&
+        districtAt(theme,col,row).layout === 'fishPonds') {
+        basins.push({ outline: pondOutline(x,z,seed), center: [x+POND_OFFSET,z] });
+      }
+    }
+  }
+  return basins;
+}
+
 export const FARM_CREEK: readonly Point[] = [[-38,-100],[-43,-75],[-41,-56],[-47,-36],[-39,-17],
   [-40,4],[-45,24],[-43,46],[-34,63],[-30,83],[-28,100]];
 export const FARM_CREEK_WIDTH = 4.3;
@@ -684,35 +712,19 @@ export function themeShoreline(theme: ThemeMap) {
   };
   const rectangle = (x: number, z: number, width: number, length: number) =>
     add(ribbonOutline([x,z-length/2],[x,z+length/2],width));
-  const waterway = (path: readonly Point[], width: number, sides: number) => {
-    for (const [i, point] of path.entries()) {
-      if (i) add(ribbonOutline(path[i-1],point,width));
-      add(Array.from({ length: sides }, (_, vertex) => {
-        const angle = vertex*Math.PI*2/sides;
-        return [point[0]+Math.cos(angle)*width/2,point[1]-Math.sin(angle)*width/2];
-      }));
-    }
-  };
-
-  for (const [row, cells] of theme.rows.entries()) {
-    for (const [col, cell] of [...cells].entries()) {
-      const x = (col-3)*THEME_CELL, z = (row-3)*THEME_CELL, seed = row*3.1+col*1.7;
-      if (cell === '~') {
-        if (theme.id === 'space') continue; // Lunar craters are dry terrain.
-        const desert = theme.id === 'desert';
-        add(lakeOutline(x,z,seed,desert));
-        lakeJoins(theme,row,col).forEach(add);
-        continue;
+  for (const { outline } of themeBasins(theme)) add(outline);
+  if (theme.id === 'pirate' || theme.id === 'desert') {
+    for (const [row, cells] of theme.rows.entries()) {
+      for (const [col, cell] of [...cells].entries()) {
+        if (cell === '~') continue;
+        const x = (col-3)*THEME_CELL, z = (row-3)*THEME_CELL;
+        if (theme.id === 'pirate') islands.set(row*7+col,patchOutline(x,z,ISLAND_RADII[0],ISLAND_RADII[1],row*3.1+col*1.7));
+        if (theme.id === 'desert' && districtAt(theme,col,row).layout === 'garden') rectangle(x+2.2,z,1.1,25);
       }
-      if (theme.id === 'pirate') islands.set(row*7+col,patchOutline(x,z,ISLAND_RADII[0],ISLAND_RADII[1],seed));
-      if (theme.id === 'farm' && Object.values(FARM_YARDS).some(([px,pz]) => x === px && z === pz)) continue;
-      const { layout } = districtAt(theme,col,row);
-      if (layout === 'fishPonds') add(pondOutline(x,z,seed));
-      if (theme.id === 'desert' && layout === 'garden') rectangle(x+2.2,z,1.1,25);
     }
   }
-  if (theme.landform && theme.landform.surface !== 'moonway') waterway(theme.landform.path,theme.landform.width,14);
-  if (theme.id === 'farm') waterway(FARM_CREEK,FARM_CREEK_WIDTH,12);
+  if (theme.landform && theme.landform.surface !== 'moonway') waterwayOutlines(theme.landform.path,theme.landform.width,14).forEach(add);
+  if (theme.id === 'farm') waterwayOutlines(FARM_CREEK,FARM_CREEK_WIDTH,12).forEach(add);
   if (theme.id === 'cyberpunk') {
     const { x, from, to, width } = CYBER_CANAL;
     rectangle(x,(from+to)/2,width,to-from);

@@ -623,7 +623,7 @@ test('lake shorelines stay inside their tiles and neighboring basins meet throug
   assert.equal(themeShoreline(desert)(70,56,0,0),false);
 });
 
-test('rendered lakes and channels cover land decoration with bridge decks above the water', () => {
+test('lakes and channels meet at their banks while dry paving and bridge decks stay visible', () => {
   function surfaceAt({positions,indices,colors}, x, z) {
     let top = -Infinity, color;
     for (let i=0; i<indices.length; i+=3) {
@@ -634,7 +634,8 @@ test('rendered lakes and channels cover land decoration with bridge decks above 
         const [bx,,bz] = vertices[(j+1)%3];
         return (bx-ax)*(z-az) - (bz-az)*(x-ax);
       });
-      if (!sides.every(side => side >= 0) && !sides.every(side => side <= 0)) continue;
+      const area = sides.reduce((sum,side) => sum+side,0);
+      if (area >= -1e-9 || sides.some(side => side > 1e-9)) continue;
       top = height;
       const rgb = colors.slice(indices[i]*4,indices[i]*4+3).map(value => Math.round(value*255));
       color = rgb[0]*0x10000 + rgb[1]*0x100 + rgb[2];
@@ -644,14 +645,33 @@ test('rendered lakes and channels cover land decoration with bridge decks above 
 
   const checks = [
     ['grassland',2,-82,theme => theme.terrain],
+    ['grassland',12,16,theme => theme.landform.bed],
+    ['grassland',22,28,theme => theme.terrain],
     ['forest',-78,63,() => 0x6CABA5],
+    ['forest',-60,-40,theme => theme.terrain],
+    ['forest',-62,0,theme => theme.terrain],
+    ['forest',-75.75,-92.75,() => 0x8C8264],
+    ['pirate',17.6,-8,theme => theme.landform.bed],
+    ['pirate',-32,-26,theme => theme.terrain],
+    ['pirate',-98.25,-29.25,() => 0xEAD7A5],
+    ['snow',-92,6,theme => theme.terrain],
+    ['snow',23.1,-11.5,theme => theme.landform.bed],
     ['snow',34,89,theme => theme.landform.bed],
+    ['snow',-32.25,-95.75,() => 0xBBCDD0],
+    ['volcano',-84,-12,theme => theme.terrain],
+    ['volcano',-62,0,theme => theme.terrain],
+    ['volcano',-38.55,39.4,theme => theme.landform.bed],
+    ['ruins',-10,-34,theme => theme.terrain],
+    ['ruins',22,56,theme => theme.terrain],
+    ['ruins',15.25,78.25,() => 0xA8A58C],
     ['cyberpunk',70,69,() => 0x345D6A],
     ['cyberpunk',70,56,() => 0x596777],
   ];
+  const meshes = new Map();
   for (const [id,x,z,expected] of checks) {
     const theme = THEMES.find(theme => theme.id === id);
-    assert.equal(surfaceAt(themeGround(theme),x*MAP_SCALE,z*MAP_SCALE),expected(theme),`${id} ${x},${z}`);
+    if (!meshes.has(id)) meshes.set(id,themeGround(theme));
+    assert.equal(surfaceAt(meshes.get(id),x*MAP_SCALE,z*MAP_SCALE),expected(theme),`${id} ${x},${z}`);
   }
 });
 
