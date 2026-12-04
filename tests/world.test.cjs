@@ -273,6 +273,62 @@ test('objects tip and descend at the contact edge without following the centre',
   assert.ok(box.y < 0);
 });
 
+test('a passing hole lowers an oversized building toward its unsupported edge and lets it recover', () => {
+  const world = new World([{ kind: 'shop', x: 0, z: 0, yaw: Math.PI / 2, color: 0 }]);
+  const [shop] = world.targets;
+  world.x = shop.form.length / 2 + world.radius + .05;
+  world.z = 0;
+  world.start();
+  world.step(dt);
+  assert.equal(shop.visualPitch, 0);
+
+  world.step(dt, -.65, 0);
+  step(world, .2);
+  assert.ok(shop.visualPitch > .12 && shop.visualY < -.2);
+  assert.equal(shop.state, 'standing');
+  assert.equal(world.activeFalls, 0);
+  assert.equal(world.score, 0);
+  assert.equal(world.mass, 0);
+
+  world.pause();
+  const leaning = [shop.visualPitch, shop.visualY];
+  step(world, .2);
+  assert.deepEqual([shop.visualPitch, shop.visualY], leaning);
+  world.resume();
+  world.step(dt, 5, 0);
+  step(world, .5);
+  assert.deepEqual([shop.visualPitch, shop.visualRoll, shop.visualY], [0, 0, 0]);
+
+  world.x = -(shop.form.length / 2 + world.radius + .05);
+  world.step(dt, .65, 0);
+  step(world, .2);
+  assert.ok(shop.visualPitch < -.12 && shop.visualY < -.2);
+  assert.equal(shop.state, 'standing');
+  world.reset();
+  assert.deepEqual([shop.visualPitch, shop.visualRoll, shop.visualY], [0, 0, 0]);
+});
+
+test('a leaning building continues falling from its current pose after meeting the original capture conditions', () => {
+  const world = new World([{ kind: 'shop', x: 0, z: 0, yaw: Math.PI / 2, color: 0 }]);
+  const [shop] = world.targets;
+  world.reset('maximum');
+  world.x = world.radius - .05;
+  world.z = 0;
+  world.start();
+  step(world, .2);
+  const [pitch, height] = [shop.visualPitch, shop.visualY];
+  assert.equal(shop.state, 'standing');
+  assert.ok(pitch > .12 && height < -.2);
+  world.step(dt, -2, 0);
+  assert.equal(shop.state, 'falling');
+  assert.ok(Math.abs(shop.visualPitch - pitch) < .08);
+  assert.ok(Math.abs(shop.visualY - height) < .08);
+  step(world, .8);
+  assert.equal(shop.state, 'gone');
+  assert.equal(world.count, 1);
+  assert.equal(world.score, shop.form.mass * 10);
+});
+
 test('the growth hint selects nearby newly eligible targets, respects a cap and expires', () => {
   const spawn = (kind, dx) => ({ kind, x: START_X+dx, z: START_Z, yaw: 0, color: 0 });
   const world = new World([spawn('box',3),spawn('trafficLight',5),spawn('bench',4),spawn('bench',29)]);
