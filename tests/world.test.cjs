@@ -659,6 +659,7 @@ test('land ends at the waterline and raised bridges connect dry approaches', () 
     ['volcano',-62,0,theme => theme.terrain],
     ['farm',-44,-46,() => 0x569E9B],
     ['ruins',-10,-34,theme => theme.terrain],
+    ['ruins',42,4,theme => theme.landform.bed],
     ['ruins',22,56,theme => theme.terrain],
   ];
   const meshes = new Map();
@@ -711,7 +712,7 @@ test('land ends at the waterline and raised bridges connect dry approaches', () 
     ['pirate',[70.75,39.55],[66.25,29.9],[74.6,47.8],theme => theme.landform.bed],
     ['snow',[-83.7,8.3],[-94.8,6.5],[-72.6,10.1],theme => theme.terrain],
     ['volcano',[-37.9,38.7],[-40.8,41.9],[-35,35.5],theme => theme.landform.bed],
-    ['ruins',[38.3,32],[33.8,32],[42.8,32],theme => theme.landform.bed],
+    ['ruins',[38.3,32],...WATER_BRIDGES.ruins[0],theme => theme.landform.bed],
   ];
   for (const [id,mid,from,to,waterColor] of bridges) {
     const theme = themeFor(id), hits = layers(id,...mid);
@@ -735,7 +736,15 @@ test('land ends at the waterline and raised bridges connect dry approaches', () 
     assert.ok(water.every(hit => Math.abs(hit.height-waterLevel) < 1e-8), `forest water level at ${point}`);
   }
 
-  for (const theme of [themeFor('grassland'),forest]) {
+  const ruins = themeFor('ruins'), dryRuins = themeShoreline(ruins);
+  for (const point of [[28,-19],[29,1],[37,16]]) {
+    assert.ok(dryRuins(...point,1.5,1.5),`ruins paving at ${point} is clear of the waterway`);
+    const hits = layers(ruins.id,...point);
+    assert.ok(hits.some(hit => hit.height > 0),`ruins paving is rendered at ${point}`);
+    assert.ok(hits.every(hit => hit.height > -.1),`ruins paving has a dry surface at ${point}`);
+  }
+
+  for (const theme of [themeFor('grassland'),forest,ruins]) {
     const dry = themeShoreline(theme);
     for (const path of theme.paths) {
       for (let i=1; i<path.length; i++) {

@@ -27,6 +27,7 @@ export type MapChoice = { id: string; name: string; detail: string; accent: numb
 
 const GRASSLAND_BRIDGE = [[6,9],[19,9]] as const;
 const FOREST_BRIDGE = [[-64,-41.75],[-40.2,-28.3]] as const;
+const RUINS_BRIDGE = [[32,32],[45,32]] as const;
 const FOREST_WATER = 0x375F68;
 export const WATER_BRIDGES: Partial<Record<ThemeId, readonly (readonly [Point,Point])[]>> = {
   grassland: [GRASSLAND_BRIDGE],
@@ -34,7 +35,7 @@ export const WATER_BRIDGES: Partial<Record<ThemeId, readonly (readonly [Point,Po
   pirate: [[[-49,11],[-34,11]],[[66.25,29.9],[74.6,47.8]]],
   snow: [[[-94.8,6.5],[-72.6,10.1]]],
   volcano: [[[-40.8,41.9],[-35,35.5]]],
-  ruins: [[[33.8,32],[42.8,32]]],
+  ruins: [RUINS_BRIDGE],
 };
 
 const TEMPLATES: ThemeTemplate[] = [
@@ -163,7 +164,10 @@ const TEMPLATES: ThemeTemplate[] = [
     id: 'ruins', name: '古代遗迹',
     ground: 0x7F8B66, patch: 0xA39F80, terrain: 0x658F87, path: 0xC1B694, sky: 0xA7B29B, accent: 0xDCCCA1,
     rows: ['aa*abaa','bbaaa~b','aba~baa','abasaab','~~ababa','aaba~ab','baa*aab'],
-    paths: [[[-100,-14],[-72,-14],[-72,11],[-10,11],[14,32],[44,32],[44,60],[97,60]], [[-37,99],[-37,54],[-10,11],[-10,-33],[17,-58],[55,-58],[55,-99]]],
+    paths: [
+      [[-100,-14],[-72,-14],[-72,11],[-10,11],[14,32],...RUINS_BRIDGE,[44,60],[97,60]],
+      [[-37,99],[-37,54],[-10,11],[-19,-8],[-19,-39],[-11,-48],[31,-58],[39,-68],[55,-89],[55,-99]],
+    ],
     props: [
       ['浮雕碎片','rock',0xA79878,0xDBCA9E], ['遗迹陶罐','drum',0xA9765C,0xCBAC84],
       ['苔石碑','totem',0x8A896C,0xB1AE85], ['整根石柱','pillar',0xB4A587,0xD2C3A1],
@@ -392,7 +396,7 @@ const LANDFORMS: Partial<Record<ThemeId, Landform>> = {
   space: { surface: 'moonway', width: 6.0, edge: 0x758EA3, bed: 0x505F77, trim: 0xD9B378,
     path: [[-86,79],[-57,49],[-29,31],[-15,0],[-3,-22],[19,-36],[35,-62],[65,-78],[94,-78]] },
   ruins: { surface: 'ruins', width: 4.65, edge: 0xA9B3A0, bed: 0x719E99, trim: 0xC7C6AA,
-    path: [[81,-100],[66,-80],[59,-64],[44,-43],[28,-19],[29,1],[43,26],[27,46],[16,67],[21,100]] },
+    path: [[81,-100],[66,-80],[59,-64],[47,-46],[42,-34],[42,18],[39,32],[35,44],[27,51],[16,67],[21,100]] },
 };
 
 function pathSegments(path: readonly Point[]) {
