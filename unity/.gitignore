@@ -1,12 +1,22 @@
+# Local editor and compiler output
 /Library/
 /Temp/
 /Logs/
 /UserSettings/
-/Obj/
-/Build/
+/[Oo]bj/
+/[Bb]uild/
+/[Bb]uilds/
+/dist/
+/.vs/
+/.codely-cli/
+/.codely.packages/
+*.csproj
+*.csproj.user
+*.sln
+*.slnx
+
+# Generated scenes and map data
 /Assets/Resources/Generated/
 /Assets/Resources/Generated.meta
 /Assets/Generated/
 /Assets/Generated.meta
-*.csproj
-*.sln
