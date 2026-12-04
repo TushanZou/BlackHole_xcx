@@ -409,6 +409,7 @@ export class World {
   impact = 0;
   lastTarget: Target | null = null;
   lastUnlocked: TargetForm | null = null;
+  blockedBySize: Target | null = null;
   onCapture?: (target: Target) => void;
   private readonly unlocks: readonly TargetForm[];
   private readonly hintSizes: number[];
@@ -562,6 +563,7 @@ export class World {
     this.lastSwallow = -10;
     this.pulse = this.impact = 0;
     this.lastTarget = this.lastUnlocked = null;
+    this.blockedBySize = null;
     this.hintUntil.clear();
     this.latestHintUntil = 0;
     this.journeyMessage = '';
@@ -816,6 +818,9 @@ export class World {
       }
     }
     const stamp = ++this.stamp;
+    this.blockedBySize = null;
+    let nearestBlocked = Infinity;
+    const radiusSquared = this.radius * this.radius;
     const leanAmount = 1 - Math.exp(-22 * dt);
     for (const target of this.candidates) {
       const form = target.form;
@@ -828,25 +833,24 @@ export class World {
       if (distanceSquared > reach * reach) continue;
       // A train can leave an occupied section. It turns back at sections that have already fallen.
       if (this.occupiedTrack(target)) continue;
-      const building = form.mass >= 45;
-      const centerLimit = this.radius - (building ? Math.max(form.width, form.length) * .31 : 0);
-      if (this.diameter >= form.diameter && centerLimit >= 0 && distanceSquared <= centerLimit * centerLimit) {
-        const forwardX = Math.sin(target.yaw) * form.length * .33;
-        const forwardZ = Math.cos(target.yaw) * form.length * .33;
-        const nearSupport = Math.min(Math.hypot(relativeX - forwardX, relativeZ - forwardZ),
-          Math.hypot(relativeX + forwardX, relativeZ + forwardZ));
-        if (nearSupport <= this.radius) {
-          this.remove(target);
-          target.startFall(holeX, holeZ, this.radius);
-          this.falling.push(target);
-          this.impact = Math.max(this.impact, form.mass >= 8 ? 1 : .68);
-          continue;
-        }
+      const fits = this.diameter >= form.diameter;
+      if (fits && distanceSquared <= radiusSquared) {
+        this.remove(target);
+        target.startFall(holeX, holeZ, this.radius);
+        this.falling.push(target);
+        this.impact = Math.max(this.impact, form.mass >= 8 ? 1 : .68);
+        continue;
       }
       const wasLeaning = target.hasSupportTilt;
-      if (!target.applySupport(relativeX, relativeZ, this.radius, leanAmount) || !target.hasSupportTilt) continue;
-      if (!wasLeaning) this.leaning.push(target);
-      target.stamp = stamp;
+      if (!target.applySupport(relativeX, relativeZ, this.radius, leanAmount)) continue;
+      if (target.hasSupportTilt) {
+        if (!wasLeaning) this.leaning.push(target);
+        target.stamp = stamp;
+      }
+      if (!fits && distanceSquared < nearestBlocked) {
+        this.blockedBySize = target;
+        nearestBlocked = distanceSquared;
+      }
     }
     for (let i = this.leaning.length - 1; i >= 0; i--) {
       const target = this.leaning[i];
