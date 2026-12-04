@@ -2,8 +2,8 @@ import { Geometry } from './City';
 import { CYBER_CANAL, CYBER_RAIL_LINES, CYBER_STREET_PAINT, DESERT_CANYON,
   DESERT_GORGE_WIDTH, DESERT_STREET_PAINT, FARM_CREEK, FARM_CREEK_WIDTH, FARM_STREET_PAINT,
   FARM_DELIVERY_ROUTE, FARM_DELIVERY_WIDTH, FARM_YARDS, RAIL_DECK, THEME_CELL, THEMES, WATER_BRIDGES, WATER_LEVEL,
-  ISLAND_RADII, POND_OFFSET, LAKE_CHANNEL_WIDTH,
-  districtAt, isSaltLake, lakeJoins, lakeOutline, patchOutline, pondOutline, ribbonOutline,
+  POND_OFFSET, LAKE_CHANNEL_WIDTH,
+  districtAt, isSaltLake, lakeJoins, lakeOutline, patchOutline, pirateIslandOutline, pondOutline, ribbonOutline,
   themeBasins, themeWaterElevation, waterwayOutlines } from './ThemeMaps';
 import type { ThemeMap } from './ThemeMaps';
 import type { Scenery } from './World';
@@ -325,19 +325,22 @@ export function themeGround(theme: ThemeMap) {
       contour(tile,(col-3)*THEME_CELL,(row-3)*THEME_CELL,row,col)));
   const bank = cyber ? 0x72929E : pirate ? 0xD6B279 : desert ? 0xD9B48D : blendColor(theme.ground,wetChannel?.edge ?? theme.patch,.50);
   const basins = terrainLayer(themeBasins(theme),waterLevel,bank);
-  const water = { ...basins, contours: [...basins.contours,...flows.map(outline => ({outline}))], masks: [...basins.masks,...flows] };
+  // The reef marks shallow sea between islands. Inland channels carve into the terrain.
+  const water = pirate ? basins : {
+    ...basins, contours: [...basins.contours,...flows.map(outline => ({outline}))], masks: [...basins.masks,...flows],
+  };
   const gorge = terrainLayer(desert ? waterwayOutlines(DESERT_CANYON,DESERT_GORGE_WIDTH,16).map(outline => ({outline})) : [],CANYON_FLOOR,0xB88158);
   const ditches = terrainLayer(desert ? tiles((tile,x,z,row,col) => tile !== '~' && districtAt(theme,col,row).layout === 'garden'
     ? [{ outline: ribbonOutline([x+2.2,z-12.5],[x+2.2,z+12.5],1.1) }] : []) : [],GARDEN_WATER,0xA89A6B);
   const islands = terrainLayer(pirate ? tiles((tile,x,z,row,col) => {
-    return tile === '~' ? [] : [{ center: [x,z], outline: patchOutline(x,z,ISLAND_RADII[0],ISLAND_RADII[1],row*3.1+col*1.7) }];
+    return tile === '~' ? [] : [{ center: [x,z], outline: pirateIslandOutline(row,col) }];
   }) : [],BASE_LEVEL,0xD6B279);
   const cuts = [...gorge.masks,...water.masks,...ditches.masks];
   const dry = cuts.length ? new ClippedGround(mesh,cuts) : mesh;
   const land = pirate ? new ClippedGround(mesh,cuts,islands.masks) : dry;
-  const base = pirate ? new ClippedGround(mesh,[...cuts,...islands.masks]) : dry;
+  const base = pirate ? new ClippedGround(mesh,[...cuts,...islands.masks,...flows]) : dry;
   const lake = desert ? new ClippedGround(mesh,gorge.masks) : mesh;
-  const channel = flows.length ? new ClippedGround(mesh,basins.masks) : mesh;
+  const channel = flows.length ? new ClippedGround(mesh,[...basins.masks,...islands.masks]) : mesh;
   const baseLevel = pirate ? waterLevel : BASE_LEVEL;
   paintBase(base,GROUND_SPAN / MAP_SCALE,baseLevel,theme.ground,cuts.length > 0);
   // The deeper canyon owns any intersections with lakes and small irrigation ditches.
@@ -390,7 +393,7 @@ export function themeGround(theme: ThemeMap) {
       const hub = col === centerCol && row === centerRow;
       const pavingTrim = cyber || theme.landform ? blendColor(floor,accent,.57) : theme.path;
       if (theme.id === 'pirate') {
-        fillBasin(dry,[x,z],patchOutline(x,z,ISLAND_RADII[0],ISLAND_RADII[1],seed),BASE_LEVEL,0xEAD7A5);
+        fillBasin(dry,[x,z],pirateIslandOutline(row,col),BASE_LEVEL,0xEAD7A5);
         patch(g,x,z,.003,12.9,11.85,floor,seed);
       } else if (cyber) {
         const slab = blendColor(floor,main,(row+col)%2 ? .18 : .34);
@@ -599,7 +602,7 @@ export function themeGround(theme: ThemeMap) {
     const { path, width, surface, edge, bed, trim } = theme.landform;
     // Natural waterways end at their own outline, with no painted bank across the land.
     const level = surface === 'moonway' ? .0083 : waterLevel;
-    const bendLevel = forest ? level : level+.00005;
+    const bendLevel = forest || pirate ? level : level+.00005;
     for (let i=1; i<path.length; i++) {
       const a = path[i-1], b = path[i];
       if (!wetChannel) ribbon(land,a,b,level-.0002,width+2.7,edge);

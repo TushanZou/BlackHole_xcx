@@ -650,7 +650,8 @@ test('land ends at the waterline and raised bridges connect dry approaches', () 
     ['forest',-62,0,theme => theme.terrain],
     ['desert',86,58,() => 0xC1C8CE],
     ['cyberpunk',70,69,() => 0x345D6A],
-    ['pirate',17.6,-8,theme => theme.landform.bed],
+    ['pirate',-92,14,theme => theme.landform.bed],
+    ['pirate',-42,42,theme => theme.landform.bed],
     ['pirate',-32,-26,theme => theme.terrain],
     ['snow',23.1,-11.5,theme => theme.landform.bed],
     ['snow',34,89,theme => theme.landform.bed],
@@ -676,16 +677,32 @@ test('land ends at the waterline and raised bridges connect dry approaches', () 
   assert.ok(canyon[0]?.height < -3);
 
   for (const [id,x,z,color] of [
-    ['forest',-75.75,-92.75,0x8C8264], ['pirate',-98.25,-29.25,0xEAD7A5],
+    ['forest',-75.75,-92.75,0x8C8264], ['pirate',-98.25,-29.25,0xEAD7A5], ['pirate',17.6,-8,0xAD865E],
     ['snow',-32.25,-95.75,0xBBCDD0], ['ruins',15.25,78.25,0xA8A58C],
     ['cyberpunk',70,56,0x596777],
   ]) {
     assert.equal(layers(id,x,z)[0]?.color,color,`${id} ${x},${z}`);
   }
-  const pierIsland = layers('pirate',56,61);
+  const pirate = themeFor('pirate'), dryPirate = themeShoreline(pirate);
+  const pierIsland = layers(pirate.id,56,61);
   assert.equal(pierIsland[0]?.color,0x756D60);
-  assert.ok(pierIsland.every(hit => hit.color !== themeFor('pirate').ground));
-  assert.ok(themeShoreline(themeFor('pirate'))(...interactionLot('pirate').slice(0,4)));
+  assert.ok(pierIsland.every(hit => hit.color !== pirate.ground));
+  assert.ok(dryPirate(...interactionLot(pirate.id).slice(0,4)));
+  for (const point of [[-84,-29],[-57,-21],[-2,-25],[28,0],[53,31],[80,38],[87,47]]) {
+    assert.ok(dryPirate(...point,0,0),`island at ${point}`);
+    const hits = layers(pirate.id,...point);
+    assert.ok(hits.some(hit => hit.color === 0xEAD7A5),`sand at ${point}`);
+    assert.ok(hits.every(hit => hit.height > -.1),`dry surface at ${point}`);
+  }
+  const reef = pirate.landform.path;
+  for (let i=1; i<reef.length; i++) {
+    const [x,z] = reef[i-1], [toX,toZ] = reef[i];
+    const dx = toX-x, dz = toZ-z, steps = Math.ceil(Math.hypot(dx,dz)*4);
+    for (let step=0; step<=steps; step++) {
+      const t = step/steps;
+      assert.ok(!dryPirate(x+dx*t,z+dz*t,0,0),`reef stays between islands from ${reef[i-1]} to ${reef[i]}`);
+    }
+  }
 
   const bridges = [
     ['grassland',[12.5,9],...WATER_BRIDGES.grassland[0],theme => theme.landform.bed],

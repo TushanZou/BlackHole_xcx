@@ -261,6 +261,10 @@ export function patchOutline(x: number, z: number, width: number, length: number
   });
 }
 
+export function pirateIslandOutline(row: number, col: number) {
+  return patchOutline((col-3)*THEME_CELL,(row-3)*THEME_CELL,...ISLAND_RADII,row*3.1+col*1.7);
+}
+
 export function ribbonOutline([ax,az]: Point, [bx,bz]: Point, width: number): Point[] {
   const length = Math.hypot(bx-ax,bz-az);
   const x = (az-bz)*width/(2*length), z = (bx-ax)*width/(2*length);
@@ -378,8 +382,9 @@ const LANDFORMS: Partial<Record<ThemeId, Landform>> = {
     path: [[-20,-100],[-11,-68],[-23,-41],[-2,-17],[9,2],[18,24],[27,45],[28,72],[27,100]] },
   forest: { surface: 'stream', width: 5.4, edge: 0x72958B, bed: FOREST_WATER, trim: 0x9AB7A2,
     path: [[-73,-99],[-68,-76],[-52,-56],[-58,-38],[-47,-15],[-63,8],[-58,33],[-56,55],[-47,75],[-35,100]] },
-  pirate: { surface: 'reef', width: 11, edge: 0x75BFB1, bed: 0x429B9F, trim: 0xA9D4B7,
-    path: [[-100,-36],[-69,-23],[-37,-16],[-15,-34],[16,-12],[33,5],[46,29],[68,39],[100,47]] },
+  pirate: { surface: 'reef', width: 6.6, edge: 0x75BFB1, bed: 0x429B9F, trim: 0xA9D4B7,
+    path: [[-100,14],[-73,14],[-64,20],[-43,41],[-36,43],[-17,42],[-4,40],[0,42],
+      [9,44],[40,44],[54,42.5],[60,41.25],[67,41],[100,42]] },
   snow: { surface: 'glacier', width: 7.0, edge: 0xDFEDF1, bed: 0x8CBED5, trim: 0xC7E5F0,
     path: [[-30,-100],[-9,-77],[11,-64],[32,-43],[29,-16],[13,9],[18,30],[31,52],[38,73],[32,99]] },
   volcano: { surface: 'lava', width: 5.2, edge: 0xA36A59, bed: 0xD86343, trim: 0xF3A15F,
@@ -725,11 +730,13 @@ function shoreCrosses(outline: readonly Point[], [left,near,right,far]: Bounds) 
 // Build reservations from the same outlines and dimensions used by the ground mesh.
 export function themeShoreline(theme: ThemeMap) {
   const water: { outline: readonly Point[]; bounds: Bounds }[] = [];
-  const islands = new Map<number, readonly Point[]>();
-  const add = (outline: readonly Point[]) => {
+  const islands: typeof water = [];
+  const bounded = (outline: readonly Point[]) => {
     const xs = outline.map(([x]) => x), zs = outline.map(([,z]) => z);
-    water.push({ outline, bounds: [Math.min(...xs),Math.min(...zs),Math.max(...xs),Math.max(...zs)] });
+    const bounds: Bounds = [Math.min(...xs),Math.min(...zs),Math.max(...xs),Math.max(...zs)];
+    return { outline, bounds };
   };
+  const add = (outline: readonly Point[]) => water.push(bounded(outline));
   const rectangle = (x: number, z: number, width: number, length: number) =>
     add(ribbonOutline([x,z-length/2],[x,z+length/2],width));
   for (const { outline } of themeBasins(theme)) add(outline);
@@ -738,12 +745,14 @@ export function themeShoreline(theme: ThemeMap) {
       for (const [col, cell] of [...cells].entries()) {
         if (cell === '~') continue;
         const x = (col-3)*THEME_CELL, z = (row-3)*THEME_CELL;
-        if (theme.id === 'pirate') islands.set(row*7+col,patchOutline(x,z,ISLAND_RADII[0],ISLAND_RADII[1],row*3.1+col*1.7));
+        if (theme.id === 'pirate') islands.push(bounded(pirateIslandOutline(row,col)));
         if (theme.id === 'desert' && districtAt(theme,col,row).layout === 'garden') rectangle(x+2.2,z,1.1,25);
       }
     }
   }
-  if (theme.landform && theme.landform.surface !== 'moonway') waterwayOutlines(theme.landform.path,theme.landform.width,14).forEach(add);
+  if (theme.landform && theme.landform.surface !== 'moonway' && theme.landform.surface !== 'reef') {
+    waterwayOutlines(theme.landform.path,theme.landform.width,14).forEach(add);
+  }
   if (theme.id === 'farm') waterwayOutlines(FARM_CREEK,FARM_CREEK_WIDTH,12).forEach(add);
   if (theme.id === 'cyberpunk') {
     const { x, from, to, width } = CYBER_CANAL;
@@ -758,9 +767,8 @@ export function themeShoreline(theme: ThemeMap) {
       if (inOutline(x,z,outline) || shoreCrosses(outline,footprint)) return false;
     }
     if (theme.id !== 'pirate') return true;
-    const col = Math.round(x/THEME_CELL)+3, row = Math.round(z/THEME_CELL)+3;
-    const island = islands.get(row*7+col);
-    return !!island && inOutline(x,z,island) && !shoreCrosses(island,footprint);
+    return islands.some(({outline,bounds: [ax,az,bx,bz]}) =>
+      left >= ax && near >= az && right <= bx && far <= bz && inOutline(x,z,outline) && !shoreCrosses(outline,footprint));
   };
 }
 
@@ -819,7 +827,7 @@ export function themeSpawns(theme: ThemeMap): Spawn[] {
   const farm = theme.id === 'farm';
   const common = base.slice(0,7);
   const landform = theme.landform;
-  const cut = landform && landform.surface !== 'glacier' && landform.surface !== 'moonway'
+  const cut = landform && landform.surface !== 'glacier' && landform.surface !== 'moonway' && landform.surface !== 'reef'
     ? pathSegments(landform.path) : [];
   // Starter pickups follow the existing intro route and reserve that route from district props.
   for (let line = 0; line < 3; line++) {
@@ -887,7 +895,7 @@ export function themeSpawns(theme: ThemeMap): Spawn[] {
           cyber && form.height > RAIL_DECK-.75 ? CYBER_RAIL_LINES :
           form.shape === 'raft' || form.shape === 'ship' || form.shape === 'bridge' ? [] : cut;
         const corridorWidth = desert ? DESERT_GORGE_WIDTH : farm ? FARM_CREEK_WIDTH :
-          landform ? landform.width*(landform.surface === 'reef' ? .65 : 1) : RAIL_WIDTH;
+          landform ? landform.width : RAIL_WIDTH;
         for (const line of corridors) {
             const px = x+centerX-line.from[0], pz = z+centerZ-line.from[1];
             const along = px*line.dx+pz*line.dz, side = px*line.dz-pz*line.dx;
