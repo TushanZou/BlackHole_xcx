@@ -12,7 +12,11 @@ namespace BlackHole
         [MenuItem("BlackHole/Open Game")]
         private static void Open()
         {
-            if (EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) Prepare();
+            if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
+            Prepare();
+            if (PlayModeWindow.GetViewType() != PlayModeWindow.PlayModeViewTypes.GameView)
+                PlayModeWindow.SetViewType(PlayModeWindow.PlayModeViewTypes.GameView);
+            PlayModeWindow.SetCustomRenderingResolution(780, 1688, "BlackHole HD");
         }
 
         public static void Prepare()

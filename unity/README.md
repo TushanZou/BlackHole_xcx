@@ -1,6 +1,6 @@
 # 吞噬黑洞 · 团结引擎版
 
-从仓库根目录用 Node.js 24 运行 `node tools/export-unity-town.cjs`。用团结编辑器 1.11.2（2022.3.62t19）打开 `unity/`，等资源导入后选择 **BlackHole → Open Game**。将 Game 视图设为 390 × 844 或 9:16，按 Play。按住鼠标拖动，也可用 WASD 或方向键。开局和结算页支持在 11 张地图之间切换。
+从仓库根目录用 Node.js 24 运行 `node tools/export-unity-town.cjs`。用团结编辑器 1.11.2（2022.3.62t19）打开 `unity/`，等资源导入后选择 **BlackHole → Open Game**，再按 Play。Game 视图默认使用 780 × 1688 的 BlackHole HD 竖屏预设。按住鼠标拖动，也可用 WASD 或方向键。开局和结算页支持在 11 张地图之间切换。
 
 地图布局、模型、可吞尺寸、巡回路线和机关从现有 Cocos 数据生成，每张地图的压缩资源写入 `Assets/Resources/Generated/Maps/` 并按需解包。团结版在原模型上增加建筑、车辆和道具细节，分别绘制玻璃、车漆、沥青、水面和熔岩，并在不同主题使用相应的补光和批量软阴影。修改这些细节后可直接重跑生成脚本和导图。压力测试和卡顿诊断在开局可进入。
 

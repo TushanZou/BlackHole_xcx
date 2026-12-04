@@ -8,7 +8,7 @@ namespace BlackHole
     public sealed class TownView : IDisposable
     {
         private readonly Camera camera;
-        private readonly Vector3 eyeOffset;
+        private readonly Vector3 eyeOffset, cameraOffset;
         private readonly float startingZoom;
         private readonly Mesh ground, quad, dustMesh;
         private readonly Mesh[] meshes;
@@ -53,12 +53,15 @@ namespace BlackHole
         {
             this.camera = camera;
             eyeOffset = Point(data.cameraOffset[0], data.cameraOffset[1], data.cameraOffset[2]);
-            startingZoom = data.halfHeight;
+            startingZoom = data.halfHeight * 1.2f;
+            // Moving an orthographic camera back preserves the framing and keeps nearby roofs in front of its near plane.
+            float mapDepth = 3 * (float)data.limit;
+            cameraOffset = eyeOffset + eyeOffset.normalized * mapDepth;
             camera.orthographic = true;
             camera.orthographicSize = startingZoom;
             camera.clearFlags = CameraClearFlags.SolidColor;
             camera.backgroundColor = Rgb(data.sky);
-            var accent = Rgb(data.rim);
+            Color accent = Rgb(data.rim);
             rim = new Vector4(accent.r, accent.g, accent.b, 1);
             fillLight = new Vector4(.70f, .75f, .83f, 1);
             sunLight = new Vector4(.36f, .30f, .22f, 1);
@@ -87,7 +90,7 @@ namespace BlackHole
                     shadowTone = new Vector4(.22f, .15f, .21f, 1);
                     break;
             }
-            camera.farClipPlane = 180;
+            camera.farClipPlane = cameraOffset.magnitude + mapDepth;
             camera.transform.rotation = Quaternion.LookRotation(-eyeOffset);
 
             var shader = Resources.Load<Shader>("TownSurface");
@@ -173,7 +176,7 @@ namespace BlackHole
         {
             artTime = (artTime + dt) % 960;
             var focus = Point(world.X, 0, world.Z);
-            camera.transform.position = focus + eyeOffset;
+            camera.transform.position = focus + cameraOffset;
             float zoom = startingZoom + ((float)world.Radius - .75f) * 1.82f;
             camera.orthographicSize = Mathf.Lerp(camera.orthographicSize, zoom, 1 - Mathf.Exp(-3.7f * dt));
             DrawFrame(world, 0);
@@ -201,6 +204,8 @@ namespace BlackHole
             DrawMesh(quad, interior, bottomMatrix, overviewOpaque);
 
             GeometryUtility.CalculateFrustumPlanes(camera, frustum);
+            // Submit neighboring meshes and shadows before they reach the viewport edge.
+            float padding = Mathf.Max(6, camera.orthographicSize * .25f);
             VisibleCount = 0;
             contactBatch.Clear();
             castBatch.Clear();
@@ -215,7 +220,8 @@ namespace BlackHole
                 var data = target.Data;
                 var position = Point(target.X, target.Y, target.Z);
                 var bounds = meshes[data.mesh].bounds;
-                float extent = bounds.center.magnitude + bounds.extents.magnitude + 2;
+                // A target can shift by up to twice the pivot offset as it rotates.
+                float extent = bounds.center.magnitude + bounds.extents.magnitude + 2 * Mathf.Abs((float)data.pivotY) + padding;
                 if (!GeometryUtility.TestPlanesAABB(frustum, new Bounds(position, Vector3.one * (2 * extent)))) continue;
                 VisibleCount++;
                 var rotation = Quaternion.Euler((float)target.Pitch * Mathf.Rad2Deg,
@@ -319,13 +325,12 @@ namespace BlackHole
         public static byte[] CaptureOverview(Camera camera, TownData data, int designHeight)
         {
             using (var view = new TownView(camera, data))
-                return view.RenderOverview(new TownWorld(data), (float)data.limit, designHeight);
+                return view.RenderOverview(new TownWorld(data), (float)data.limit, designHeight / (2 * data.halfHeight));
         }
 
-        private byte[] RenderOverview(TownWorld world, float limit, int designHeight)
+        private byte[] RenderOverview(TownWorld world, float limit, float pixelsPerMeter)
         {
             const int margin = 48;
-            float pixelsPerMeter = designHeight / (2 * startingZoom);
             var right = camera.transform.right;
             var up = camera.transform.up;
             float left = -limit * (Mathf.Abs(right.x) + Mathf.Abs(right.z));
