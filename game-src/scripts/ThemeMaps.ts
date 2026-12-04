@@ -26,9 +26,11 @@ export type ThemeMap = Omit<ThemeTemplate, 'props'> & {
 export type MapChoice = { id: string; name: string; detail: string; accent: number };
 
 const GRASSLAND_BRIDGE = [[10.5,16.35],[20.4,17.34]] as const;
+const FOREST_BRIDGE = [[-64,-41.75],[-40.2,-28.3]] as const;
+const FOREST_WATER = 0x375F68;
 export const WATER_BRIDGES: Partial<Record<ThemeId, readonly (readonly [Point,Point])[]>> = {
   grassland: [GRASSLAND_BRIDGE],
-  forest: [[[-62.5,-40.9],[-42.3,-29.5]]],
+  forest: [FOREST_BRIDGE],
   pirate: [[[-49,11],[-34,11]],[[66.25,29.9],[74.6,47.8]]],
   snow: [[[-94.8,6.5],[-72.6,10.1]]],
   volcano: [[[-40.8,41.9],[-35,35.5]]],
@@ -50,9 +52,12 @@ const TEMPLATES: ThemeTemplate[] = [
   },
   {
     id: 'forest', name: '深绿森林',
-    ground: 0x506C4B, patch: 0x67835A, terrain: 0x375F68, path: 0xAA8867, sky: 0x89A694, accent: 0xB5DC9E,
+    ground: 0x506C4B, patch: 0x67835A, terrain: FOREST_WATER, path: 0xAA8867, sky: 0x89A694, accent: 0xB5DC9E,
     rows: ['baabaa*','a~~~aba','a~aabaa','b~asbaa','a~aaaba','a~~abaa','ba~a*ab'],
-    paths: [[[-92,-72],[-61,-40],[-27,-21],[-16,11],[24,27],[60,15],[96,45]], [[-20,-100],[-5,-60],[-15,-22],[-16,11],[-35,44],[0,95]]],
+    paths: [
+      [[-92,-72],...FOREST_BRIDGE,[-27,-21],[-16,11],[24,27],[60,15],[96,45]],
+      [[-20,-100],[-4,-82],[15,-71],[18,-53],[16,-42],[-15,-26],[-16,11],[-9,36],[-10,80],[0,95]],
+    ],
     props: [
       ['松果','seed',0x996348,0xC08A5E], ['红伞蘑菇','mushroom',0xE0A878,0xBD5D59],
       ['倒木','log',0x8C6D4D,0xCB9B67], ['林中小树','tree',0x476F54,0x729662],
@@ -371,7 +376,7 @@ export const FARM_STREET_PAINT = [
 const LANDFORMS: Partial<Record<ThemeId, Landform>> = {
   grassland: { surface: 'stream', width: 5.7, edge: 0x91B69B, bed: 0x57A4A2, trim: 0xB2D1A2,
     path: [[-20,-100],[-11,-68],[-23,-41],[-2,-17],[9,2],[18,24],[27,45],[28,72],[27,100]] },
-  forest: { surface: 'stream', width: 5.4, edge: 0x72958B, bed: 0x458589, trim: 0x9AB7A2,
+  forest: { surface: 'stream', width: 5.4, edge: 0x72958B, bed: FOREST_WATER, trim: 0x9AB7A2,
     path: [[-73,-99],[-68,-76],[-52,-56],[-58,-38],[-47,-15],[-63,8],[-58,33],[-56,55],[-47,75],[-35,100]] },
   pirate: { surface: 'reef', width: 11, edge: 0x75BFB1, bed: 0x429B9F, trim: 0xA9D4B7,
     path: [[-100,-36],[-69,-23],[-37,-16],[-15,-34],[16,-12],[33,5],[46,29],[68,39],[100,47]] },

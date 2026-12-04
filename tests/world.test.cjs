@@ -23,7 +23,7 @@ const { CityStressTest, MotionProbe } = require('../game-src/scripts/Performance
 const { MAP_FEATURES } = require('../game-src/scripts/MapFeatures.ts');
 const { createMapWorld } = require('../game-src/scripts/MapPopulation.ts');
 const { interactionLot, mapInteractions } = require('../game-src/scripts/MapInteractions.ts');
-const { MAP_CHOICES, THEMES, THEME_CELL, districtAt, lakeJoins, lakeOutline, mapScoreKey, requiresDryFoundation,
+const { MAP_CHOICES, THEMES, THEME_CELL, WATER_BRIDGES, districtAt, lakeJoins, lakeOutline, mapScoreKey, requiresDryFoundation,
   themeShoreline, themeSpawns, themeWaterElevation } = require('../game-src/scripts/ThemeMaps.ts');
 const { themeGround, sceneryGeometry } = require('../game-src/scripts/ThemeGeometry.ts');
 resolveGeometry.deregister();
@@ -646,7 +646,7 @@ test('land ends at the waterline and raised bridges connect dry approaches', () 
     ['grassland',2,-82,theme => theme.terrain],
     ['grassland',15,15,theme => theme.landform.bed],
     ['grassland',22,28,theme => theme.terrain],
-    ['forest',-78,63,() => 0x6CABA5],
+    ['forest',-78,63,theme => theme.terrain],
     ['forest',-62,0,theme => theme.terrain],
     ['desert',86,58,() => 0xC1C8CE],
     ['cyberpunk',70,69,() => 0x345D6A],
@@ -689,7 +689,7 @@ test('land ends at the waterline and raised bridges connect dry approaches', () 
 
   const bridges = [
     ['grassland',[15.45,16.845],[10.5,16.35],[20.4,17.34],theme => theme.landform.bed],
-    ['forest',[-52.4,-35.2],[-62.5,-40.9],[-42.3,-29.5],theme => theme.terrain],
+    ['forest',[-52.4,-35.2],...WATER_BRIDGES.forest[0],theme => theme.terrain],
     ['pirate',[-41.5,11],[-49,11],[-34,11],theme => theme.ground],
     ['pirate',[70.75,39.55],[66.25,29.9],[74.6,47.8],theme => theme.landform.bed],
     ['snow',[-83.7,8.3],[-94.8,6.5],[-72.6,10.1],theme => theme.terrain],
@@ -707,6 +707,30 @@ test('land ends at the waterline and raised bridges connect dry approaches', () 
     for (const end of [from,to]) {
       assert.ok(dry(...end,0,0),`${id} bridge approach`);
       assert.ok(layers(id,...end).some(hit => hit.color === theme.path),`${id} road at bridge approach`);
+    }
+  }
+
+  const forest = themeFor('forest');
+  const waterLevel = themeWaterElevation(forest.id);
+  for (const point of [[-68,-76],[-62,0],[-47,83]]) {
+    const water = layers(forest.id,...point).filter(hit => hit.color === forest.terrain);
+    assert.ok(water.length > 0, `forest water at ${point}`);
+    assert.ok(water.every(hit => Math.abs(hit.height-waterLevel) < 1e-8), `forest water level at ${point}`);
+  }
+
+  const dryForest = themeShoreline(forest);
+  for (const path of forest.paths) {
+    for (let i=1; i<path.length; i++) {
+      const from = path[i-1], to = path[i];
+      if (WATER_BRIDGES.forest.some(([start,end]) => from === start && to === end)) continue;
+      const [dx,dz] = [to[0]-from[0],to[1]-from[1]];
+      const point = t => [from[0]+dx*t,from[1]+dz*t];
+      const steps = Math.ceil(Math.hypot(dx,dz)*2);
+      for (let step=0; step<=steps; step++) {
+        assert.ok(dryForest(...point(step/steps),1.275,1.275),`forest trail has a dry footprint from ${from} to ${to}`);
+      }
+      assert.ok(layers(forest.id,...point(.5)).some(hit => hit.color === forest.path && hit.height > 0),
+        `forest trail is rendered from ${from} to ${to}`);
     }
   }
 });

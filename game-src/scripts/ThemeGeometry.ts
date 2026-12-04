@@ -312,6 +312,7 @@ export function themeGround(theme: ThemeMap) {
   const cyber = theme.id === 'cyberpunk';
   const desert = theme.id === 'desert';
   const farm = theme.id === 'farm';
+  const forest = theme.id === 'forest';
   const wetChannel = theme.landform && theme.landform.surface !== 'moonway' ? theme.landform : undefined;
   const pirate = theme.id === 'pirate';
   const waterLevel = themeWaterElevation(theme.id);
@@ -584,7 +585,7 @@ export function themeGround(theme: ThemeMap) {
         g.plane(x,.0074,z,4.1,23.2,0xE5C19B);
         break;
       case 'fishPonds':
-        fillBasin(lake,[x+POND_OFFSET,z],pondOutline(x,z,seed),waterLevel,0x6CABA5);
+        fillBasin(lake,[x+POND_OFFSET,z],pondOutline(x,z,seed),waterLevel,forest ? theme.terrain : 0x6CABA5);
         for (const dz of [-6,0,6]) {
           const width = dz !== 0 ? 3.0 : 4.1;
           lake.plane(x+4.45,waterLevel+.001,z+dz,width,.20,0xA6CEC1);
@@ -598,12 +599,13 @@ export function themeGround(theme: ThemeMap) {
     const { path, width, surface, edge, bed, trim } = theme.landform;
     // Natural waterways end at their own outline, with no painted bank across the land.
     const level = surface === 'moonway' ? .0083 : waterLevel;
+    const bendLevel = forest ? level : level+.00005;
     for (let i=1; i<path.length; i++) {
       const a = path[i-1], b = path[i];
       if (!wetChannel) ribbon(land,a,b,level-.0002,width+2.7,edge);
       ribbon(channel,a,b,level,width,bed);
       if (!wetChannel) land.disk(a[0],level-.00016,a[1],width*.5+1.35,edge,14);
-      channel.disk(a[0],level+.00005,a[1],width*.5,bed,14);
+      channel.disk(a[0],bendLevel,a[1],width*.5,bed,14);
       const length = Math.hypot(b[0]-a[0],b[1]-a[1]);
       const dx = (b[0]-a[0])/length, dz = (b[1]-a[1])/length;
       for (let s=2.7; s<length-1.4; s+=surface === 'reef' ? 5.5 : 4.8) {
@@ -618,7 +620,7 @@ export function themeGround(theme: ThemeMap) {
     }
     const [x,z] = path[path.length-1];
     if (!wetChannel) land.disk(x,level-.00016,z,width*.5+1.35,edge,14);
-    channel.disk(x,level+.00005,z,width*.5,bed,14);
+    channel.disk(x,bendLevel,z,width*.5,bed,14);
   }
   const width = cyber ? 6.0 : theme.id === 'pirate' ? 3.8 : 2.55;
   for (const path of theme.paths) {
