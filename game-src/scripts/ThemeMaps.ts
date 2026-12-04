@@ -30,6 +30,7 @@ const FOREST_BRIDGE = [[-64,-41.75],[-40.2,-28.3]] as const;
 const SNOW_LAKE_BRIDGE = [[-96,6.32],[-71,10.32]] as const;
 const SNOW_GLACIER_BRIDGE = [[35,-7],[48,-7]] as const;
 const RUINS_BRIDGE = [[32,32],[45,32]] as const;
+const FARM_SOUTH_BRIDGE = [[-49.4,42.15],[-37.4,41.05]] as const;
 const FOREST_WATER = 0x375F68;
 export const WATER_BRIDGES: Partial<Record<ThemeId, readonly (readonly [Point,Point])[]>> = {
   grassland: [GRASSLAND_BRIDGE],
@@ -143,7 +144,7 @@ const TEMPLATES: ThemeTemplate[] = [
     paths: [
       [[-100,10],[-66,11],[-42.5,14],[-19,11],[-7,9],[26,12],[57,20],[97,20]],
       [[-96,-53],[-61,-57],[-50,-64],[-42,-65.5],[-26,-58],[24,-51],[56,-46],[93,-51]],
-      [[-100,55],[-65,63],[-38.5,54.5],[-20,42],[1,35],[29,32],[52,40],[66,56],[67,91]],
+      [[-100,55],[-65,63],...FARM_SOUTH_BRIDGE,[-28,38.5],[-20,42],[1,35],[29,32],[52,40],[66,56],[67,91]],
       [[37,-97],[42,-67],[42,-30],[42,-7],[31,13],[44,54],[31,98]],
     ],
     props: [
@@ -536,11 +537,14 @@ function desertSpawns(theme: ThemeMap): ScenerySpawn[] {
 }
 
 function farmSpawns(theme: ThemeMap): ScenerySpawn[] {
-  const spawns: ScenerySpawn[] = [1,5,7].map(index => {
+  const spawns: ScenerySpawn[] = [1,5].map(index => {
     const { from, dx, dz, length } = FARM_CREEK_SEGMENTS[index];
     return { kind: 'scenery', scenery: FARM_BRIDGE, color: 0, x: from[0]+dx*length/2,
       z: from[1]+dz*length/2, yaw: Math.atan2(dz,-dx) };
   });
+  const [[westX,westZ],[eastX,eastZ]] = FARM_SOUTH_BRIDGE;
+  spawns.push({ kind: 'scenery', scenery: FARM_BRIDGE, color: 0, x: (westX+eastX)/2, z: (westZ+eastZ)/2,
+    yaw: Math.atan2(eastX-westX,eastZ-westZ) });
   const cow = theme.props.find(form => form.shape === 'cow')!;
   const harvester = theme.props.find(form => form.label === '收割车')!;
   for (let lane=0; lane<3; lane++) {

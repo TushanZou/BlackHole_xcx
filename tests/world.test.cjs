@@ -684,6 +684,23 @@ test('land ends at the waterline and raised bridges connect dry approaches', () 
   ]) {
     assert.equal(layers(id,x,z)[0]?.color,color,`${id} ${x},${z}`);
   }
+  const farm = themeFor('farm'), dryFarm = themeShoreline(farm);
+  const southBridge = themeSpawns(farm).filter(spawn => spawn.scenery.shape === 'farmBridge')
+    .sort((a,b) => b.z-a.z)[0];
+  const bridgeLength = southBridge.scenery.length/MAP_SCALE, bridgeWidth = southBridge.scenery.width/MAP_SCALE;
+  const dx = Math.sin(southBridge.yaw), dz = Math.cos(southBridge.yaw);
+  for (const end of [-1,1]) {
+    const x = southBridge.x+end*dx*bridgeLength*.49, z = southBridge.z+end*dz*bridgeLength*.49;
+    for (const side of [-1,0,1]) {
+      assert.ok(dryFarm(x+side*dz*bridgeWidth*.4,z-side*dx*bridgeWidth*.4,0,0),`farm bridge landing ${end}`);
+    }
+    assert.ok(layers(farm.id,x,z).some(hit => hit.color === farm.path && hit.height > 0),`farm bridge road ${end}`);
+  }
+  assert.equal(layers(farm.id,southBridge.x,southBridge.z)[0]?.color,0x569E9B);
+  for (const [x,z] of [[-32.7,39.775],[-24,40.25]]) {
+    assert.ok(dryFarm(x,z,1.275,1.275),`farm east approach at ${x},${z}`);
+    assert.ok(layers(farm.id,x,z).some(hit => hit.color === farm.path));
+  }
   const pirate = themeFor('pirate'), dryPirate = themeShoreline(pirate);
   const pierIsland = layers(pirate.id,56,61);
   assert.equal(pierIsland[0]?.color,0x756D60);
