@@ -24,7 +24,7 @@ const { MAP_FEATURES } = require('../game-src/scripts/MapFeatures.ts');
 const { createMapWorld } = require('../game-src/scripts/MapPopulation.ts');
 const { interactionLot, mapInteractions } = require('../game-src/scripts/MapInteractions.ts');
 const { MAP_CHOICES, THEMES, THEME_CELL, districtAt, lakeJoins, lakeOutline, mapScoreKey, requiresDryFoundation,
-  themeShoreline, themeSpawns } = require('../game-src/scripts/ThemeMaps.ts');
+  themeShoreline, themeSpawns, themeWaterElevation } = require('../game-src/scripts/ThemeMaps.ts');
 const { themeGround, sceneryGeometry } = require('../game-src/scripts/ThemeGeometry.ts');
 resolveGeometry.deregister();
 
@@ -648,12 +648,15 @@ test('land ends at the waterline and raised bridges connect dry approaches', () 
     ['grassland',22,28,theme => theme.terrain],
     ['forest',-78,63,() => 0x6CABA5],
     ['forest',-62,0,theme => theme.terrain],
+    ['desert',86,58,() => 0xC1C8CE],
+    ['cyberpunk',70,69,() => 0x345D6A],
     ['pirate',17.6,-8,theme => theme.landform.bed],
     ['pirate',-32,-26,theme => theme.terrain],
     ['snow',23.1,-11.5,theme => theme.landform.bed],
     ['snow',34,89,theme => theme.landform.bed],
     ['volcano',-84,-12,theme => theme.terrain],
     ['volcano',-62,0,theme => theme.terrain],
+    ['farm',-44,-46,() => 0x569E9B],
     ['ruins',-10,-34,theme => theme.terrain],
     ['ruins',22,56,theme => theme.terrain],
   ];
@@ -666,12 +669,16 @@ test('land ends at the waterline and raised bridges connect dry approaches', () 
   for (const [id,x,z,waterColor] of waterChecks) {
     const hits = layers(id,x,z);
     assert.deepEqual(new Set(hits.map(hit => hit.color)),new Set([waterColor(themeFor(id))]),`${id} ${x},${z}`);
+    assert.ok(hits.every(hit => hit.height < -.5),`${id} recessed surface at ${x},${z}`);
   }
+  const canyon = layers('desert',7,-57);
+  assert.equal(canyon[0]?.color,0x70443E);
+  assert.ok(canyon[0]?.height < -3);
 
   for (const [id,x,z,color] of [
     ['forest',-75.75,-92.75,0x8C8264], ['pirate',-98.25,-29.25,0xEAD7A5],
     ['snow',-32.25,-95.75,0xBBCDD0], ['ruins',15.25,78.25,0xA8A58C],
-    ['cyberpunk',70,69,0x345D6A], ['cyberpunk',70,56,0x596777],
+    ['cyberpunk',70,56,0x596777],
   ]) {
     assert.equal(layers(id,x,z)[0]?.color,color,`${id} ${x},${z}`);
   }
@@ -692,13 +699,45 @@ test('land ends at the waterline and raised bridges connect dry approaches', () 
   for (const [id,mid,from,to,waterColor] of bridges) {
     const theme = themeFor(id), hits = layers(id,...mid);
     assert.ok(hits[0]?.height >= .4,`${id} bridge deck`);
-    assert.deepEqual(new Set(hits.filter(hit => hit.height < .10).map(hit => hit.color)),
+    const beneath = hits.filter(hit => hit.height < .10);
+    assert.deepEqual(new Set(beneath.map(hit => hit.color)),
       new Set([waterColor(theme)]),`${id} water under bridge`);
+    assert.ok(beneath.every(hit => hits[0].height-hit.height > 1),`${id} bridge clearance`);
     const dry = themeShoreline(theme);
     for (const end of [from,to]) {
       assert.ok(dry(...end,0,0),`${id} bridge approach`);
       assert.ok(layers(id,...end).some(hit => hit.color === theme.path),`${id} road at bridge approach`);
     }
+  }
+});
+
+test('bank faces point into recesses and stay clear of waterway junctions', () => {
+  const forest = THEMES.find(theme => theme.id === 'forest');
+  const dry = themeShoreline(forest);
+  const {positions,normals,indices} = themeGround(forest);
+  let walls = 0;
+  for (let i=0; i<indices.length; i+=3) {
+    const [nx,ny,nz] = normals.slice(indices[i]*3,indices[i]*3+3);
+    const vertices = indices.slice(i,i+3).map(index => positions.slice(index*3,index*3+3));
+    if (Math.abs(ny) > 1e-6 || Math.min(...vertices.map(point => point[1])) > -.4) continue;
+    const [[ax,,az],[bx,,bz],[cx,,cz]] = vertices;
+    if (Math.max(Math.hypot(bx-ax,bz-az),Math.hypot(cx-ax,cz-az)) < .04) continue;
+    const x = (ax+bx+cx)/(3*MAP_SCALE), z = (az+bz+cz)/(3*MAP_SCALE);
+    assert.ok(dry(x-nx*.002,z-nz*.002,0,0),`land behind wall at ${x},${z}`);
+    assert.ok(!dry(x+nx*.002,z+nz*.002,0,0),`water in front of wall at ${x},${z}`);
+    walls++;
+  }
+  assert.ok(walls > 100);
+});
+
+test('fish start and reset at the lowered water level', () => {
+  for (const id of ['forest','pirate']) {
+    const {world} = createMapWorld(id);
+    const fish = world.targets.filter(target => target.spawn.scenery?.shape === 'fish');
+    assert.ok(fish.length > 0);
+    assert.ok(fish.every(target => Math.abs(target.y-themeWaterElevation(id)) < .1));
+    world.reset();
+    assert.ok(fish.every(target => Math.abs(target.y-themeWaterElevation(id)) < .1));
   }
 });
 

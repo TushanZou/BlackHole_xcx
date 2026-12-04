@@ -4,7 +4,7 @@ import { CYBER_CANAL, CYBER_RAIL_LINES, CYBER_STREET_PAINT, DESERT_CANYON,
   FARM_DELIVERY_ROUTE, FARM_DELIVERY_WIDTH, FARM_YARDS, RAIL_DECK, THEME_CELL, THEMES, WATER_BRIDGES, WATER_LEVEL,
   ISLAND_RADII, POND_OFFSET, LAKE_CHANNEL_WIDTH,
   districtAt, isSaltLake, lakeJoins, lakeOutline, patchOutline, pondOutline, ribbonOutline,
-  themeBasins, waterwayOutlines } from './ThemeMaps';
+  themeBasins, themeWaterElevation, waterwayOutlines } from './ThemeMaps';
 import type { ThemeMap } from './ThemeMaps';
 import type { Scenery } from './World';
 import { GROUND_SPAN, MAP_SCALE } from './World';
@@ -13,8 +13,13 @@ import { paintInteractionLot } from './MapInteractions';
 
 type Point = readonly [number, number];
 type Bounds = readonly [number, number, number, number];
+type Contour = { outline: readonly Point[]; center?: Point };
+type TerrainLayer = { contours: readonly Contour[]; masks: readonly Point[][]; level: number; bank: number };
+type Interval = readonly [number, number];
 const SHORE_EPSILON = 1e-8;
 const BASE_LEVEL = -.022;
+const CANYON_FLOOR = -3.15;
+const GARDEN_WATER = -.46;
 
 function basinFaces(center: Point, outline: readonly Point[]) {
   return outline.map((point,i) => [center,point,outline[(i+1)%outline.length]]);
@@ -48,6 +53,85 @@ function basinMasks(center: Point, outline: readonly Point[]) {
   }
   masks.push(section);
   return masks;
+}
+
+function terrainLayer(contours: readonly Contour[], level: number, bank: number): TerrainLayer {
+  return { contours, level, bank, masks: contours.flatMap(({outline,center}) =>
+    center ? basinMasks(center,outline) : [[...outline]]) };
+}
+
+function segmentWithin(from: Point, to: Point, outline: readonly Point[]): Interval | undefined {
+  let start = 0, end = 1;
+  for (let i=0; i<outline.length; i++) {
+    const a = outline[i], b = outline[(i+1)%outline.length];
+    const first = edgeSide(a,b,from), last = edgeSide(a,b,to);
+    if (first > 0 && last > 0) return;
+    if (first > 0) start = Math.max(start,first/(first-last));
+    if (last > 0) end = Math.min(end,first/(first-last));
+    if (start >= end) return;
+  }
+  return [start,end];
+}
+
+function paintTerrainWalls(g: Geometry, layers: readonly TerrainLayer[], groundLevel: number) {
+  const masks = layers.flatMap(({masks},layer) => masks.map(outline => ({ outline, layer, bounds: outlineBounds(outline) })));
+  for (const [index,{contours,level,bank}] of layers.entries()) {
+    for (const {outline} of contours) {
+      for (let i=0; i<outline.length; i++) {
+        const a = outline[i], b = outline[(i+1)%outline.length];
+        const dx = b[0]-a[0], dz = b[1]-a[1], length = Math.hypot(dx,dz);
+        const nx = dz/length, nz = -dx/length, probe = .00002;
+        const bounds: Bounds = [Math.min(a[0],b[0])-probe,Math.min(a[1],b[1])-probe,
+          Math.max(a[0],b[0])+probe,Math.max(a[1],b[1])+probe];
+        const breaks = [0,1];
+        // Probe both sides so joined basins share water without an internal wall.
+        const sides = [1,-1].map(side => {
+          const offset = (p: Point): Point => [p[0]+nx*probe*side,p[1]+nz*probe*side];
+          const from = offset(a), to = offset(b);
+          return masks.flatMap(mask => {
+            if (!overlaps(bounds,mask.bounds)) return [];
+            const interval = segmentWithin(from,to,mask.outline);
+            if (!interval) return [];
+            breaks.push(...interval);
+            return [{ layer: mask.layer, interval }];
+          });
+        });
+        const intervals = breaks.sort((a,b) => a-b);
+        let lastStart = 0, lastEnd = 0, lastNeighbor = -1;
+        for (let j=1; j<intervals.length; j++) {
+          const from = intervals[j-1], to = intervals[j];
+          if ((to-from)*length < .00008) continue;
+          const t = (from+to)/2;
+          const [inside,outside] = sides.map(side => side.find(({interval: [lo,hi]}) => lo < t && t < hi)?.layer ?? layers.length);
+          const neighbor = inside === index && outside > index ? outside : -1;
+          if (neighbor !== lastNeighbor || Math.abs(from-lastEnd)*length > .00008) {
+            if (lastNeighbor >= 0) wall(lastStart,lastEnd,lastNeighbor);
+            lastStart = from;
+            lastNeighbor = neighbor;
+          }
+          lastEnd = to;
+        }
+        if (lastNeighbor >= 0) wall(lastStart,lastEnd,lastNeighbor);
+
+        function wall(from: number, to: number, neighbor: number) {
+          const otherLevel = layers[neighbor]?.level ?? groundLevel;
+          if (level === otherLevel) return;
+          const lower = Math.min(level,otherLevel), upper = Math.max(level,otherLevel);
+          const facing = level < otherLevel ? 1 : -1;
+          const light = .48+.18*facing*(nx*.54-nz*.38);
+          const lip = blendColor(bank,0x252934,1-light);
+          const foot = blendColor(bank,0x20232C,.65);
+          const point = (t: number, y: number) => [a[0]+dx*t,y,a[1]+dz*t];
+          const left = facing > 0 ? from : to, right = facing > 0 ? to : from;
+          const band = (bottom: number, top: number, color: number) =>
+            g.face([...point(left,top),...point(right,top),...point(right,bottom),...point(left,bottom)],color);
+          const step = lower+(upper-lower)*.38;
+          band(lower,step,foot);
+          band(step,upper,lip);
+        }
+      }
+    }
+  }
 }
 
 // The clockwise mask keeps its interior to the right of each edge.
@@ -144,17 +228,17 @@ function patch(g: Geometry, x: number, z: number, y: number, width: number, leng
   fillOutline(g,patchOutline(x,z,width,length,seed),y,color);
 }
 
-function paintBase(g: Geometry, span: number, color: number, tiled: boolean) {
+function paintBase(g: Geometry, span: number, level: number, color: number, tiled: boolean) {
   const count = tiled ? Math.ceil(span/THEME_CELL) : 1;
   const size = span/count;
   for (let row=0; row<count; row++) {
     for (let col=0; col<count; col++) {
-      g.plane((col+.5)*size-span/2,BASE_LEVEL,(row+.5)*size-span/2,size,size,color);
+      g.plane((col+.5)*size-span/2,level,(row+.5)*size-span/2,size,size,color);
     }
   }
 }
 
-function paintBridge(g: Geometry, [ax,az]: Point, [bx,bz]: Point, width: number, path: number, accent: number) {
+function paintBridge(g: Geometry, [ax,az]: Point, [bx,bz]: Point, width: number, path: number, accent: number, waterLevel: number) {
   const length = Math.hypot(bx-ax,bz-az), dx = (bx-ax)/length, dz = (bz-az)/length;
   const half = width/2, ramp = 1.4, deckY = .44, endY = .0125;
   const deck = blendColor(path,accent,.36), frame = blendColor(path,0x322D30,.50);
@@ -176,7 +260,8 @@ function paintBridge(g: Geometry, [ax,az]: Point, [bx,bz]: Point, width: number,
     }
     for (let z=ramp+2.4; z<length-ramp; z+=4.8) {
       const pier = x*.76;
-      g.cylinder(ax+dz*pier+dx*z,BASE_LEVEL-.28,az-dx*pier+dz*z,.23,.18,deckY-BASE_LEVEL,frame,8);
+      const foundation = waterLevel-.2;
+      g.cylinder(ax+dz*pier+dx*z,foundation,az-dx*pier+dz*z,.23,.18,deckY-.18-foundation,frame,8);
     }
   }
   for (let z=ramp+.45; z<length-ramp; z+=.65) {
@@ -228,19 +313,38 @@ export function themeGround(theme: ThemeMap) {
   const desert = theme.id === 'desert';
   const farm = theme.id === 'farm';
   const wetChannel = theme.landform && theme.landform.surface !== 'moonway' ? theme.landform : undefined;
-  const waterLevel = wetChannel ? BASE_LEVEL : WATER_LEVEL;
-  const basins = wetChannel ? themeBasins(theme).flatMap(({outline,center}) =>
-    center ? basinMasks(center,outline) : [outline]) : [];
-  const water = wetChannel ? [...waterwayOutlines(wetChannel.path,wetChannel.width,14),...basins] : [];
-  const islands = theme.id === 'pirate' ? theme.rows.flatMap((cells,row) => [...cells].flatMap((tile,col) => {
-    const x = (col-3)*THEME_CELL, z = (row-3)*THEME_CELL;
-    return tile === '~' ? [] : basinMasks([x,z],patchOutline(x,z,ISLAND_RADII[0],ISLAND_RADII[1],row*3.1+col*1.7));
-  })) : [];
-  const dry = wetChannel ? new ClippedGround(mesh,water) : mesh;
-  const land = islands.length ? new ClippedGround(mesh,water,islands) : dry;
-  const channel = wetChannel ? new ClippedGround(mesh,basins) : mesh;
-  const base = islands.length ? new ClippedGround(mesh,[...water,...islands]) : dry;
-  paintBase(base,GROUND_SPAN / MAP_SCALE,theme.ground,!!wetChannel);
+  const pirate = theme.id === 'pirate';
+  const waterLevel = themeWaterElevation(theme.id);
+  const canal = CYBER_CANAL;
+  const flows = wetChannel ? waterwayOutlines(wetChannel.path,wetChannel.width,14)
+    : farm ? waterwayOutlines(FARM_CREEK,FARM_CREEK_WIDTH,12)
+    : cyber ? [ribbonOutline([canal.x,canal.from],[canal.x,canal.to],canal.width)] : [];
+  const tiles = (contour: (tile: string, x: number, z: number, row: number, col: number) => Contour[]) =>
+    theme.rows.flatMap((cells,row) => [...cells].flatMap((tile,col) =>
+      contour(tile,(col-3)*THEME_CELL,(row-3)*THEME_CELL,row,col)));
+  const bank = cyber ? 0x72929E : pirate ? 0xD6B279 : desert ? 0xD9B48D : blendColor(theme.ground,wetChannel?.edge ?? theme.patch,.50);
+  const basins = terrainLayer(themeBasins(theme),waterLevel,bank);
+  const water = { ...basins, contours: [...basins.contours,...flows.map(outline => ({outline}))], masks: [...basins.masks,...flows] };
+  const gorge = terrainLayer(desert ? waterwayOutlines(DESERT_CANYON,DESERT_GORGE_WIDTH,16).map(outline => ({outline})) : [],CANYON_FLOOR,0xB88158);
+  const ditches = terrainLayer(desert ? tiles((tile,x,z,row,col) => tile !== '~' && districtAt(theme,col,row).layout === 'garden'
+    ? [{ outline: ribbonOutline([x+2.2,z-12.5],[x+2.2,z+12.5],1.1) }] : []) : [],GARDEN_WATER,0xA89A6B);
+  const islands = terrainLayer(pirate ? tiles((tile,x,z,row,col) => {
+    return tile === '~' ? [] : [{ center: [x,z], outline: patchOutline(x,z,ISLAND_RADII[0],ISLAND_RADII[1],row*3.1+col*1.7) }];
+  }) : [],BASE_LEVEL,0xD6B279);
+  const cuts = [...gorge.masks,...water.masks,...ditches.masks];
+  const dry = cuts.length ? new ClippedGround(mesh,cuts) : mesh;
+  const land = pirate ? new ClippedGround(mesh,cuts,islands.masks) : dry;
+  const base = pirate ? new ClippedGround(mesh,[...cuts,...islands.masks]) : dry;
+  const lake = desert ? new ClippedGround(mesh,gorge.masks) : mesh;
+  const channel = flows.length ? new ClippedGround(mesh,basins.masks) : mesh;
+  const baseLevel = pirate ? waterLevel : BASE_LEVEL;
+  paintBase(base,GROUND_SPAN / MAP_SCALE,baseLevel,theme.ground,cuts.length > 0);
+  // The deeper canyon owns any intersections with lakes and small irrigation ditches.
+  paintTerrainWalls(mesh,[gorge,water,ditches,islands].filter(layer => layer.contours.length),baseLevel);
+  if (desert) {
+    const ditch = new ClippedGround(mesh,[...gorge.masks,...water.masks]);
+    for (const {outline} of ditches.contours) fillOutline(ditch,outline,GARDEN_WATER,0x6EADA4);
+  }
   for (const [row, cells] of theme.rows.entries()) {
     for (let col=0; col<cells.length; col++) {
       const x = (col-3)*THEME_CELL, z = (row-3)*THEME_CELL, tile = cells[col];
@@ -254,13 +358,13 @@ export function themeGround(theme: ThemeMap) {
           const outline = lakeOutline(x,z,seed,true);
           const bank = salt ? 1.3 : 1.22;
           const shore: Point[] = outline.map(([px,pz]) => [x+(px-x)*bank,z+(pz-z)*bank]);
-          for (const join of lakeJoins(theme,row,col,3)) fillOutline(g,join,.001,bed);
-          fillBasin(g,[x,z],shore,.002,bed);
-          for (const join of lakeJoins(theme,row,col)) fillOutline(g,join,WATER_LEVEL-.0002,basin);
-          fillBasin(g,[x,z],outline,WATER_LEVEL,basin);
+          for (const join of lakeJoins(theme,row,col,3)) fillOutline(land,join,.001,bed);
+          fillBasin(land,[x,z],shore,.002,bed);
+          for (const join of lakeJoins(theme,row,col)) fillOutline(lake,join,waterLevel,basin);
+          fillBasin(lake,[x,z],outline,waterLevel,basin);
           for (const side of [-1,0,1]) {
-            ribbon(g,[x-8,z+side*4],[x-2,z+side*4+1.5],WATER_LEVEL+.0001,side ? .21 : .53,salt ? 0xF1EDE6 : 0x85C4AD);
-            ribbon(g,[x+2,z+side*4-2.7],[x+7,z+side*4-1.9],WATER_LEVEL+.0002,.23,salt ? 0xDBD7DE : 0x6FB7A6);
+            ribbon(lake,[x-8,z+side*4],[x-2,z+side*4+1.5],waterLevel+.001,side ? .21 : .53,salt ? 0xF1EDE6 : 0x85C4AD);
+            ribbon(lake,[x+2,z+side*4-2.7],[x+7,z+side*4-1.9],waterLevel+.002,.23,salt ? 0xDBD7DE : 0x6FB7A6);
           }
           continue;
         }
@@ -270,7 +374,7 @@ export function themeGround(theme: ThemeMap) {
           if (cells[col+1] === '~') ribbon(g,[x,z],[x+THEME_CELL,z],level-.0003,LAKE_CHANNEL_WIDTH,theme.terrain);
           if (theme.rows[row+1]?.[col] === '~') ribbon(g,[x,z],[x,z+THEME_CELL],level-.0002,LAKE_CHANNEL_WIDTH,theme.terrain);
         } else {
-          for (const join of lakeJoins(theme,row,col)) fillOutline(g,join,wetChannel ? level : level-.0002,theme.terrain);
+          for (const join of lakeJoins(theme,row,col)) fillOutline(g,join,level,theme.terrain);
           fillBasin(g,[x,z],lakeOutline(x,z,seed,false),level,theme.terrain);
         }
         const trace = theme.id === 'volcano' ? 0xFFB06C : theme.id === 'space' ? 0x64697D : theme.sky;
@@ -452,7 +556,6 @@ export function themeGround(theme: ThemeMap) {
         }
         g.plane(x,.0072,z,3.2,27,desert || farm ? 0xC7B58C : 0x76837D);
         g.plane(x,.0073,z,25,2.8,desert || farm ? 0xC7B58C : 0x76837D);
-        if (desert) g.plane(x+2.2,.008,z,1.1,25,0x6EADA4);
         break;
       case 'saltworks':
         patch(g,x,z,.005,13.0,13.0,desert ? 0xE5DBD1 : 0xBD9F62,seed);
@@ -481,11 +584,10 @@ export function themeGround(theme: ThemeMap) {
         g.plane(x,.0074,z,4.1,23.2,0xE5C19B);
         break;
       case 'fishPonds':
-        if (!wetChannel) fillBasin(g,[x+POND_OFFSET,z],pondOutline(x,z,seed,1.15),waterLevel-.0001,0xA1BD9B);
-        fillBasin(mesh,[x+POND_OFFSET,z],pondOutline(x,z,seed),waterLevel,0x6CABA5);
+        fillBasin(lake,[x+POND_OFFSET,z],pondOutline(x,z,seed),waterLevel,0x6CABA5);
         for (const dz of [-6,0,6]) {
-          const width = wetChannel && dz !== 0 ? 3.0 : 4.1;
-          mesh.plane(x+4.45,waterLevel+.0001,z+dz,width,.20,0xA6CEC1);
+          const width = dz !== 0 ? 3.0 : 4.1;
+          lake.plane(x+4.45,waterLevel+.001,z+dz,width,.20,0xA6CEC1);
         }
         g.plane(x-4.1,WATER_LEVEL+.0002,z,1.9,25.5,0xD0BB90);
         break;
@@ -540,70 +642,52 @@ export function themeGround(theme: ThemeMap) {
     }
   }
   for (const [from,to] of WATER_BRIDGES[theme.id] ?? []) {
-    paintBridge(mesh,from,to,width,theme.path,theme.accent);
+    paintBridge(mesh,from,to,width,theme.path,theme.accent,waterLevel);
   }
   const g = mesh;
   if (desert) {
-    const gorgeLayers = [[15.8,.0126,0xBD7B56],[11.7,.0128,0x9A543E],[DESERT_GORGE_WIDTH,.013,0x70443E]] as const;
-    for (const [width,y,color] of gorgeLayers) {
-      for (let i=1; i<DESERT_CANYON.length; i++) {
-        const a = DESERT_CANYON[i-1], b = DESERT_CANYON[i];
-        ribbon(g,a,b,y,width,color);
-        g.disk(a[0],y+.00005,a[1],width/2,color,16);
-      }
-      const [x,z] = DESERT_CANYON[DESERT_CANYON.length-1];
-      g.disk(x,y+.00005,z,width/2,color,16);
-    }
+    for (const {outline} of gorge.contours) fillOutline(g,outline,CANYON_FLOOR,0x70443E);
     for (let i=1; i<DESERT_CANYON.length; i++) {
       const a = DESERT_CANYON[i-1], b = DESERT_CANYON[i];
       const length = Math.hypot(b[0]-a[0],b[1]-a[1]), dx = (b[0]-a[0])/length, dz = (b[1]-a[1])/length;
       for (const side of [-1,1]) {
-        const shift = side*5.24;
+        const shift = side*(DESERT_GORGE_WIDTH*.30);
         ribbon(g,[a[0]+dx*2+dz*shift,a[1]+dz*2-dx*shift],
-          [b[0]-dx*2+dz*shift,b[1]-dz*2-dx*shift],.0133,.40,0xDC9A6C);
+          [b[0]-dx*2+dz*shift,b[1]-dz*2-dx*shift],CANYON_FLOOR+.003,.32,0x87573F);
       }
     }
   }
   if (farm) {
     for (let i=1; i<FARM_DELIVERY_ROUTE.length; i++) {
       const a = FARM_DELIVERY_ROUTE[i-1], b = FARM_DELIVERY_ROUTE[i];
-      ribbon(g,a,b,.011,FARM_DELIVERY_WIDTH+.84,0xAC9270);
-      ribbon(g,a,b,.0113,FARM_DELIVERY_WIDTH,0xD3B88B);
-      g.disk(a[0],.0111,a[1],(FARM_DELIVERY_WIDTH+.84)/2,0xAC9270,12);
-      g.disk(a[0],.0114,a[1],FARM_DELIVERY_WIDTH/2,0xD3B88B,12);
+      ribbon(land,a,b,.011,FARM_DELIVERY_WIDTH+.84,0xAC9270);
+      ribbon(land,a,b,.0113,FARM_DELIVERY_WIDTH,0xD3B88B);
+      land.disk(a[0],.0111,a[1],(FARM_DELIVERY_WIDTH+.84)/2,0xAC9270,12);
+      land.disk(a[0],.0114,a[1],FARM_DELIVERY_WIDTH/2,0xD3B88B,12);
       const length = Math.hypot(b[0]-a[0],b[1]-a[1]), dx = (b[0]-a[0])/length, dz = (b[1]-a[1])/length;
       for (let s=1.15; s<length-1; s+=4.2) {
         const x = a[0]+dx*s, z = a[1]+dz*s;
-        ribbon(g,[x-dx*.37,z-dz*.37],[x+dx*.37,z+dz*.37],.0117,.17,0xF0D6A6);
+        ribbon(land,[x-dx*.37,z-dz*.37],[x+dx*.37,z+dz*.37],.0117,.17,0xF0D6A6);
       }
     }
-    const creekLayers = [[FARM_CREEK_WIDTH+2.9,.0125,0xC2BD94],
-      [FARM_CREEK_WIDTH+1.0,.0127,0x84BAA9],[FARM_CREEK_WIDTH,.013,0x569E9B]] as const;
-    for (const [width,y,color] of creekLayers) {
-      for (let i=1; i<FARM_CREEK.length; i++) {
-        const a = FARM_CREEK[i-1], b = FARM_CREEK[i];
-        ribbon(g,a,b,y,width,color);
-        g.disk(a[0],y+.00005,a[1],width/2,color,12);
-      }
-    }
+    for (const outline of flows) fillOutline(channel,outline,waterLevel,0x569E9B);
     for (let i=1; i<FARM_CREEK.length; i++) {
       const a = FARM_CREEK[i-1], b = FARM_CREEK[i];
       for (const fraction of [.28,.66]) {
         const x = a[0]+(b[0]-a[0])*fraction, z = a[1]+(b[1]-a[1])*fraction;
-        g.plane(x,.0134,z,.21,2.2,0x8BC6B7);
+        channel.plane(x,waterLevel+.002,z,.21,2.2,0x8BC6B7);
       }
     }
   }
   if (cyber) {
     const { x, from, to, width } = CYBER_CANAL;
     const middle = (from+to)*.5;
-    g.plane(x,WATER_LEVEL+.0005,middle,width+.9,to-from,0x263747);
-    g.plane(x,WATER_LEVEL+.0006,middle,width,to-from,0x345D6A);
-    for (const side of [-1,1]) g.plane(x+side*(width*.5+.15),WATER_LEVEL+.0007,middle,.18,to-from,0x6A9D9F);
-    for (let z=from+3; z<to-1; z+=3.6) g.plane(x+Math.sin(z)*.7,WATER_LEVEL+.0008,z,1.7,.14,0x5A8F99);
+    channel.plane(x,waterLevel,middle,width,to-from,0x345D6A);
+    for (const side of [-1,1]) land.plane(x+side*(width*.5+.12),.005,middle,.24,to-from,0x6A9D9F);
+    for (let z=from+3; z<to-1; z+=3.6) channel.plane(x+Math.sin(z)*.7,waterLevel+.002,z,1.7,.14,0x5A8F99);
     for (const z of [28,56,84]) {
-      g.plane(x,.013,z,width+2,3.2,0x596777);
-      for (const side of [-1,1]) g.plane(x,.014,z+side*1.45,width+2,.16,0xE8B980);
+      g.box(x,-.14,z,width+2,.22,3.2,0x596777);
+      for (const side of [-1,1]) g.plane(x,.082,z+side*1.45,width+2,.16,0xE8B980);
     }
     const walkways: readonly (readonly Point[])[] = [
       [[-56,-76],[-56,-14]],
@@ -612,21 +696,21 @@ export function themeGround(theme: ThemeMap) {
       [[61,56],[77,56]],
     ];
     for (const path of walkways) {
-      for (let i=1; i<path.length; i++) ribbon(g,path[i-1],path[i],.0095,2.5,0x776B7F);
+      for (let i=1; i<path.length; i++) ribbon(land,path[i-1],path[i],.0095,2.5,0x776B7F);
     }
     for (const [index, line] of CYBER_RAIL_LINES.entries()) {
       const { from: railFrom, to: railTo, dx, dz, accent, paving } = line;
       const extension = index === 0 ? 7 : 1.8;
       const underpass: Point = [railTo[0]+dx*extension,railTo[1]+dz*extension];
-      ribbon(g,railFrom,underpass,.008,10.8,paving);
+      ribbon(land,railFrom,underpass,.008,10.8,paving);
       const edge = blendColor(paving,accent,.6);
       for (const side of [-4.8,4.8]) {
-        ribbon(g,[railFrom[0]+dz*side,railFrom[1]-dx*side],
+        ribbon(land,[railFrom[0]+dz*side,railFrom[1]-dx*side],
           [underpass[0]+dz*side,underpass[1]-dx*side],.0081,.18,edge);
       }
       for (let s=2; s<line.length; s+=2.8) {
         const x = railFrom[0]+dx*s, z = railFrom[1]+dz*s;
-        ribbon(g,[x-dx*.45,z-dz*.45],[x+dx*.45,z+dz*.45],.0084,.14,edge);
+        ribbon(land,[x-dx*.45,z-dz*.45],[x+dx*.45,z+dz*.45],.0084,.14,edge);
       }
     }
   }

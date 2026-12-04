@@ -236,6 +236,11 @@ const SIGNATURES: Record<ThemeId, readonly [string,SceneryShape,number,number,nu
 
 export const THEME_CELL = 28;
 export const WATER_LEVEL = .009;
+const WATER_ELEVATIONS: Record<ThemeId,number> = {
+  grassland: -.95, forest: -1.24, desert: -1.32, cyberpunk: -1.4, pirate: -.88,
+  snow: -1.10, volcano: -1.65, farm: -.72, space: WATER_LEVEL, ruins: -1.18,
+};
+export const themeWaterElevation = (id: ThemeId) => WATER_ELEVATIONS[id];
 const LAKE_RADII = [13.4, 12.6] as const;
 const DESERT_LAKE_RADII = [13.1, 11.8] as const;
 export const ISLAND_RADII = [14.7, 13.5] as const;
@@ -794,16 +799,20 @@ const LANDMARK_EDGE_SITES: readonly Point[] = [
 
 export function themeSpawns(theme: ThemeMap): Spawn[] {
   const spawns: Spawn[] = [];
+  const dryFoundation = themeShoreline(theme);
   const place = (scenery: Scenery, x: number, z: number, yaw = 0, moving = false, color = 0, repeatedProp = false) => {
     const route = moving ? { x, z, yaw, length: 4.2, speed: .82, offset: 1 } : undefined;
-    spawns.push({ kind: 'scenery', scenery, color, x, z, yaw, route, repeatedProp });
+    const afloat = (scenery.shape === 'raft' || scenery.shape === 'ship') &&
+      (route ? [0,.25,.50,.75,1] : [0]).every(t =>
+        !dryFoundation(x+Math.sin(yaw)*t*(route?.length ?? 0),z+Math.cos(yaw)*t*(route?.length ?? 0),0,0));
+    const y = afloat ? themeWaterElevation(theme.id) : undefined;
+    spawns.push({ kind: 'scenery', scenery, color, x, z, y, yaw, route, repeatedProp });
   };
   const base = theme.props;
   const cyber = theme.id === 'cyberpunk';
   const desert = theme.id === 'desert';
   const farm = theme.id === 'farm';
   const common = base.slice(0,7);
-  const dryFoundation = themeShoreline(theme);
   const landform = theme.landform;
   const cut = landform && landform.surface !== 'glacier' && landform.surface !== 'moonway'
     ? pathSegments(landform.path) : [];
