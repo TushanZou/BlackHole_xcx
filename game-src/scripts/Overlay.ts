@@ -297,8 +297,11 @@ export class Overlay {
     const interaction = world.interactionNotice || world.interactionHint;
     const unlocked = world.pulse > .39 && world.lastUnlocked;
     const unlockNotice = unlocked ? `现在能吞 ${unlocked.label}` : '';
+    const blocked = world.phase === 'running' && world.blockedBySize;
+    const sizeNotice = blocked
+      ? `黑洞 ${(Math.floor(world.diameter * 10 + 1e-8) / 10).toFixed(1)} m · 吞噬 ≥ ${blocked.form.diameter} m` : '';
     const dragNotice = world.count === 0 ? '按住并朝想去的方向拖动' : '';
-    const notice = interaction || world.journeyNotice || unlockNotice || dragNotice;
+    const notice = interaction || world.journeyNotice || unlockNotice || sizeNotice || dragNotice;
     this.notice.node.active = !overlay && !picking && !!notice;
     if (this.notice.node.active) {
       this.notice.label('tip',notice,0,0,13,mint,true);

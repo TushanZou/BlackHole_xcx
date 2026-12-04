@@ -198,7 +198,8 @@ namespace BlackHole
             Shader.SetGlobalVector(SunLight, sunLight);
             Shader.SetGlobalVector(ShadowTone, shadowTone);
             DrawMesh(ground, terrain, Matrix4x4.identity, overviewOpaque);
-            var bottom = focus - eyeOffset * (.47f / eyeOffset.y);
+            float depth = Mathf.Clamp((float)world.Radius * .6f, .47f, 4);
+            var bottom = focus - eyeOffset * (depth / eyeOffset.y);
             float depthSpan = (float)world.Radius * 1.12f;
             var bottomMatrix = Matrix4x4.TRS(bottom, Quaternion.identity, new Vector3(depthSpan, 1, depthSpan));
             DrawMesh(quad, interior, bottomMatrix, overviewOpaque);
@@ -218,21 +219,21 @@ namespace BlackHole
             {
                 if (!target.Present || target.State == TargetState.Gone) continue;
                 var data = target.Data;
-                var position = Point(target.X, target.Y, target.Z);
+                var position = Point(target.X, target.VisualY, target.Z);
                 var bounds = meshes[data.mesh].bounds;
                 // A target can shift by up to twice the pivot offset as it rotates.
                 float extent = bounds.center.magnitude + bounds.extents.magnitude + 2 * Mathf.Abs((float)data.pivotY) + padding;
                 if (!GeometryUtility.TestPlanesAABB(frustum, new Bounds(position, Vector3.one * (2 * extent)))) continue;
                 VisibleCount++;
-                var rotation = Quaternion.Euler((float)target.Pitch * Mathf.Rad2Deg,
-                    -(float)target.Yaw * Mathf.Rad2Deg, -(float)target.Roll * Mathf.Rad2Deg);
-                bool dropping = target.State == TargetState.Falling;
+                var rotation = Quaternion.Euler((float)target.VisualPitch * Mathf.Rad2Deg,
+                    -(float)target.Yaw * Mathf.Rad2Deg, -(float)target.VisualRoll * Mathf.Rad2Deg);
+                bool entersHole = target.State == TargetState.Falling || target.HasSupportTilt;
                 if (data.pivotY != 0)
                 {
                     var pivot = Vector3.up * (float)data.pivotY;
                     position += pivot - rotation * pivot;
                 }
-                var batch = dropping ? fallingBatches[data.mesh] : solidBatches[data.mesh];
+                var batch = entersHole ? fallingBatches[data.mesh] : solidBatches[data.mesh];
                 batch.Add(Matrix4x4.TRS(position, rotation, Vector3.one));
                 QueueShadow(target);
             }
@@ -254,10 +255,11 @@ namespace BlackHole
             foreach (var target in hinted)
             {
                 var data = target.Data;
-                var rotation = Quaternion.Euler((float)target.Pitch * Mathf.Rad2Deg, -(float)target.Yaw * Mathf.Rad2Deg, -(float)target.Roll * Mathf.Rad2Deg);
+                var rotation = Quaternion.Euler((float)target.VisualPitch * Mathf.Rad2Deg,
+                    -(float)target.Yaw * Mathf.Rad2Deg, -(float)target.VisualRoll * Mathf.Rad2Deg);
                 var scale = new Vector3(1 + thickness / (float)data.width, 1 + thickness / (float)data.height,
                     1 + thickness / (float)data.length);
-                var position = Point(target.X, target.Y, target.Z) - rotation * (Vector3.up * thickness * .45f);
+                var position = Point(target.X, target.VisualY, target.Z) - rotation * (Vector3.up * thickness * .45f);
                 DrawMesh(meshes[data.mesh], hint, Matrix4x4.TRS(position, rotation, scale), null);
             }
             dustBatch.Clear();
@@ -280,9 +282,10 @@ namespace BlackHole
             bool person = data.kind == "person";
             bool casts = data.vehicle || data.height >= 1.8 && !data.decorative;
             if (!person && !casts && data.mass < 6) return;
-            float pitch = Mathf.Abs(Mathf.Sin((float)target.Pitch));
-            float lift = pitch * (float)data.length * .36f + Mathf.Abs(Mathf.Sin((float)target.Roll)) * (float)data.width * .28f;
-            float fade = Mathf.Clamp01(1 + (float)target.Y / ((float)data.height * .68f + lift * .4f));
+            float pitch = Mathf.Abs(Mathf.Sin((float)target.VisualPitch));
+            float lift = pitch * (float)data.length * .36f + Mathf.Abs(Mathf.Sin((float)target.VisualRoll)) * (float)data.width * .28f;
+            float y = (float)target.VisualY;
+            float fade = Mathf.Clamp01(1 + y / ((float)data.height * .68f + lift * .4f));
             if (fade <= .05f) return;
             var position = Point(target.X, .023, target.Z);
             var rotation = Quaternion.Euler(0, -(float)target.Yaw * Mathf.Rad2Deg, 0);
@@ -290,7 +293,7 @@ namespace BlackHole
             float length = (float)data.length * .57f + .08f;
             contactBatch.Add(Matrix4x4.TRS(position, rotation, new Vector3(width, fade, length)));
             if (!casts) return;
-            float height = Mathf.Max(0, (float)data.height * .53f + lift + (float)target.Y);
+            float height = Mathf.Max(0, (float)data.height * .53f + lift + y);
             var cast = new Vector3(-SunDirection.x, 0, -SunDirection.z) * (height / SunDirection.y);
             Vector3 localCast = Quaternion.Inverse(rotation) * cast;
             width += .15f + Mathf.Abs(localCast.x) * .52f;

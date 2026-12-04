@@ -54,6 +54,7 @@ public static class TownParity
         var fixture = json.Deserialize<Fixture>(File.ReadAllText(args[1]));
         Check(fixture.maps.Length == 11 && fixture.maps.Select(map => map.id).Distinct().Count() == 11,
             "All eleven maps must have distinct Cocos replays.");
+        CheckSupportAndRim();
         foreach (var map in fixture.maps)
         {
             TownData data;
@@ -74,6 +75,45 @@ public static class TownParity
             Console.WriteLine(map.id + ": " + map.checkpoints.Length + " round checkpoints, " +
                 map.interactions.Length + " interactions, " + data.targets.Length + " objects");
         }
+    }
+
+    private static void CheckSupportAndRim()
+    {
+        const double dt = 1d / 60;
+        var shop = new TargetData { width = 4.3, length = 3.9, height = 3.65, mass = 45, diameter = 7.2,
+            duration = .54, yaw = Math.PI / 2, fallStyle = "standard" };
+        var data = new TownData { limit = 75, startRadius = .75, maxRadius = 3.6, roundSeconds = 180,
+            targets = new[] { shop }, milestones = new MilestoneData[0],
+            interactions = new InteractionData[0], barriers = new int[0] };
+        var world = new TownWorld(data);
+        var target = world.Targets[0];
+        world.Start();
+        world.X = shop.length / 2 + world.Radius + .05;
+        world.Step(dt, 0, 0);
+        Check(target.VisualPitch == 0 && world.BlockedBySize == null, "Contact begins at the footprint edge");
+        world.Step(dt, -.65, 0);
+        for (int i = 0; i < 12; i++) world.Step(dt, 0, 0);
+        Check(target.VisualPitch > .12 && target.VisualY < -.2 && target.State == TargetState.Standing &&
+            world.BlockedBySize == target && world.Score == 0, "An oversized rotated building leans without scoring");
+        world.Step(dt, 5, 0);
+        for (int i = 0; i < 30; i++) world.Step(dt, 0, 0);
+        Check(target.VisualPitch == 0 && target.VisualY == 0 && world.BlockedBySize == null, "Moving away restores support");
+
+        world.Reset(true);
+        world.Start();
+        world.X = world.Radius + .05;
+        world.Step(dt, 0, 0);
+        Check(target.State == TargetState.Standing, "A fitting building can still lean at the rim");
+        double beforeFall = target.VisualY;
+        world.Step(dt, -.1, 0);
+        Check(target.State == TargetState.Falling && Math.Abs(target.VisualY - beforeFall) < .08,
+            "At the exact size threshold, crossing the rendered rim starts falling from the current pose");
+        for (int i = 0; i < 50; i++) world.Step(dt, 0, 0);
+        Check(world.Count == 1 && target.State == TargetState.Gone, "The building scores once after falling");
+        world.Reset();
+        Check(target.State == TargetState.Standing && target.VisualPitch == 0 && target.VisualY == 0,
+            "Restart restores the building");
+        Console.WriteLine("Verified edge support, oversize feedback, rim capture and recovery.");
     }
 
     private static void CheckReplay(TownData data, Checkpoint[] fixture)

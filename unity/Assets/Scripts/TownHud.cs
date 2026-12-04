@@ -131,6 +131,9 @@ namespace BlackHole
                 if (notice.Length == 0) notice = world.InteractionHint();
                 if (notice.Length == 0 && world.Pulse > .15 && world.LastUnlocked != null)
                     notice = "现在可以吞噬 " + world.LastUnlocked.label;
+                if (notice.Length == 0 && world.Phase == RoundPhase.Running && world.BlockedBySize != null)
+                    notice = "黑洞 " + (Math.Floor(world.Radius * 20 + 1e-8) / 10).ToString("0.0") +
+                        " m · 吞噬 ≥ " + world.BlockedBySize.Data.diameter.ToString("0.##") + " m";
                 if (notice.Length > 0)
                 {
                     var rect = new Rect(safe.center.x - 164, safe.yMax - 78, 328, 42);

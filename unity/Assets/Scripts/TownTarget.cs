@@ -7,17 +7,23 @@ namespace BlackHole
     public sealed class TownTarget
     {
         public readonly TargetData Data;
+        internal readonly double FootprintRadius;
         public double X, Y, Z, Yaw, Pitch, Roll;
         public bool Present, Scripted;
         public TargetState State;
         public RouteData RouteOverride;
         internal int Cell, Stamp;
         internal double TipPitch, TipRoll;
-        private double fallAge, entryX, entryZ, startX, startZ, startPitch, startRoll;
+        private double supportPitch, supportRoll, supportDrop;
+        private double fallAge, entryX, entryZ, startX, startY, startZ, startPitch, startRoll;
         private double routeDistance;
         private int routeDirection;
 
         internal RouteData Route { get { return RouteOverride ?? Data.route; } }
+        internal bool HasSupportTilt { get { return supportPitch != 0 || supportRoll != 0; } }
+        internal double VisualPitch { get { return Pitch + supportPitch; } }
+        internal double VisualRoll { get { return Roll + supportRoll; } }
+        internal double VisualY { get { return Y - supportDrop; } }
         internal bool HasJourney
         {
             get
@@ -31,6 +37,7 @@ namespace BlackHole
         public TownTarget(TargetData data)
         {
             Data = data;
+            FootprintRadius = TownWorld.Distance(data.width, data.length) * .5;
             Reset();
         }
 
@@ -39,6 +46,7 @@ namespace BlackHole
             X = Data.x;
             Z = Data.z;
             Y = Pitch = Roll = fallAge = 0;
+            supportPitch = supportRoll = supportDrop = 0;
             Yaw = Data.yaw;
             Cell = -1;
             Stamp = 0;
@@ -108,23 +116,69 @@ namespace BlackHole
             Yaw = route.yaw + (routeDirection > 0 ? 0 : Math.PI);
         }
 
+        internal bool ApplySupport(double dx, double dz, double radius, double blend)
+        {
+            if (Math.Abs(Y) > .05) return false;
+            double sin = Math.Sin(Yaw), cos = Math.Cos(Yaw);
+            double side = dx * cos - dz * sin, front = dx * sin + dz * cos;
+            double halfWidth = Data.width * .5, halfLength = Data.length * .5;
+            double gapX = Math.Max(0, Math.Abs(side) - halfWidth);
+            double gapZ = Math.Max(0, Math.Abs(front) - halfLength);
+            double radiusSquared = radius * radius;
+            if (gapX * gapX + gapZ * gapZ >= radiusSquared) return false;
+
+            // Opposite edges balance one another. Only the unsupported portion of each edge contributes.
+            double pitch = LostEdge(front - halfLength, side, halfWidth, radiusSquared) -
+                LostEdge(front + halfLength, side, halfWidth, radiusSquared);
+            double roll = LostEdge(side + halfWidth, front, halfLength, radiusSquared) -
+                LostEdge(side - halfWidth, front, halfLength, radiusSquared);
+            UpdateSupport(pitch * .65, roll * .65, blend);
+            return true;
+        }
+
+        private static double LostEdge(double across, double along, double halfLength, double radiusSquared)
+        {
+            double chordSquared = radiusSquared - across * across;
+            if (chordSquared <= 0 || halfLength <= 0) return 0;
+            double chord = Math.Sqrt(chordSquared);
+            return Math.Max(0, Math.Min(halfLength, along + chord) - Math.Max(-halfLength, along - chord)) / (2 * halfLength);
+        }
+
+        internal void UpdateSupport(double pitch, double roll, double blend)
+        {
+            supportPitch += (pitch - supportPitch) * blend;
+            supportRoll += (roll - supportRoll) * blend;
+            if (Math.Abs(supportPitch) + Math.Abs(supportRoll) < .002)
+                supportPitch = supportRoll = 0;
+            supportDrop = (Data.length * Math.Abs(Math.Sin(supportPitch)) +
+                Data.width * Math.Abs(Math.Sin(supportRoll))) * .5;
+        }
+
         internal void TipToward(double x, double z)
         {
             double dx = x - X, dz = z - Z;
             double right = dx * Math.Cos(Yaw) - dz * Math.Sin(Yaw);
             double forward = dz * Math.Cos(Yaw) + dx * Math.Sin(Yaw);
-            bool building = Data.mass >= 45;
-            TipPitch = (building ? -.095 : Data.vehicle ? 1.31 : .88) * Math.Sign(forward);
-            TipRoll = TownWorld.Clamp(-right / Data.width, -.6, .6) * (building ? .20 : Data.vehicle ? .44 : 1.2);
+            if (Data.mass >= 45)
+            {
+                double distance = Math.Max(.04, TownWorld.Distance(dx, dz));
+                TipPitch = .31 * forward / distance;
+                TipRoll = -.31 * right / distance;
+                return;
+            }
+            TipPitch = (Data.vehicle ? 1.31 : .88) * Math.Sign(forward);
+            TipRoll = TownWorld.Clamp(-right / Data.width, -.6, .6) * (Data.vehicle ? .44 : 1.2);
         }
 
         internal void StartFall(double holeX, double holeZ, double radius)
         {
             State = TargetState.Falling;
             startX = X;
+            startY = Y = VisualY;
             startZ = Z;
-            startPitch = Pitch;
-            startRoll = Roll;
+            startPitch = Pitch = VisualPitch;
+            startRoll = Roll = VisualRoll;
+            supportPitch = supportRoll = supportDrop = 0;
             double dx = X - holeX, dz = Z - holeZ;
             double distance = TownWorld.Distance(dx, dz);
             double inset = Math.Min(radius * .38, Math.Min(Data.width, Data.length) * .52);
@@ -194,7 +248,8 @@ namespace BlackHole
             Z = startZ + (entryZ - startZ) * pull;
             Pitch = startPitch + (TipPitch - startPitch) * pitch;
             Roll = startRoll + (TipRoll - startRoll) * roll;
-            Y = -(Math.Max(Data.height, Data.length) + .9 + Data.pivotY * .12) * sink;
+            double endY = -(Math.Max(Data.height, Data.length) + .9 + Data.pivotY * .12);
+            Y = startY + (endY - startY) * sink;
             return false;
         }
     }

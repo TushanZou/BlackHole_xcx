@@ -273,6 +273,48 @@ test('objects tip and descend at the contact edge without following the centre',
   assert.ok(box.y < 0);
 });
 
+test('an oversized building leans over a supported edge and recovers without scoring', () => {
+  const world = new World([{ kind: 'shop', x: 0, z: 0, yaw: Math.PI / 2, color: 0 }]);
+  const [shop] = world.targets;
+  world.start();
+  world.x = shop.form.length / 2 + world.radius + .05;
+  world.z = 0;
+  world.step(dt);
+  assert.equal(shop.visualPitch, 0);
+  assert.equal(world.blockedBySize, null);
+
+  world.step(dt, -.65, 0);
+  step(world, .2);
+  assert.ok(shop.visualPitch > .12 && shop.visualY < -.2);
+  assert.equal(shop.state, 'standing');
+  assert.equal(world.blockedBySize, shop);
+  assert.equal(world.score, 0);
+  world.pause();
+  const paused = shop.visualPitch;
+  step(world, .2);
+  assert.equal(shop.visualPitch, paused);
+  world.resume();
+
+  world.step(dt, 5, 0);
+  step(world, .5);
+  assert.deepEqual([shop.visualPitch, shop.visualRoll, shop.visualY], [0, 0, 0]);
+  assert.equal(world.blockedBySize, null);
+
+  world.mass = Math.ceil(((shop.form.diameter / 2) ** 2 - radiusFor(0) ** 2) / .085);
+  world.radius = radiusFor(world.mass);
+  world.x = world.radius + .05;
+  world.step(dt);
+  assert.equal(shop.state, 'standing');
+  const beforeFall = shop.visualY;
+  world.step(dt, -.1, 0);
+  assert.equal(shop.state, 'falling');
+  assert.ok(Math.abs(shop.visualY - beforeFall) < .08);
+  step(world, .8);
+  assert.equal(world.count, 1);
+  world.reset();
+  assert.deepEqual([shop.state, shop.visualPitch, shop.visualY], ['standing', 0, 0]);
+});
+
 test('the growth hint selects nearby newly eligible targets, respects a cap and expires', () => {
   const spawn = (kind, dx) => ({ kind, x: START_X+dx, z: START_Z, yaw: 0, color: 0 });
   const world = new World([spawn('box',3),spawn('trafficLight',5),spawn('bench',4),spawn('bench',29)]);

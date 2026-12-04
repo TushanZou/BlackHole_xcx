@@ -32,6 +32,7 @@ namespace BlackHole
         private const int CellSize = 4;
         private readonly TownData data;
         private readonly int cells;
+        private readonly double maxFootprintRadius;
         private readonly List<TownTarget>[] grid;
         private readonly List<TownTarget> moving = new List<TownTarget>();
         private readonly List<TownTarget> falling = new List<TownTarget>();
@@ -68,6 +69,7 @@ namespace BlackHole
         public string JourneyNotice { get { return Time < journeyNoticeUntil ? journeyNotice : ""; } }
         public double HintOpacity { get { return Clamp((latestHintUntil - visualTime) / .26, 0, 1); } }
         public MilestoneData LastUnlocked { get; private set; }
+        public TownTarget BlockedBySize { get; private set; }
         public event Action<TownTarget> Captured;
 
         public TownWorld(TownData data)
@@ -83,7 +85,11 @@ namespace BlackHole
                 var target = new TownTarget(data.targets[i]);
                 Targets[i] = target;
                 if (target.Data.route != null && target.Data.route.length > 0) moving.Add(target);
-                if (!target.Data.decorative) diameters.Add(target.Data.diameter);
+                if (!target.Data.decorative)
+                {
+                    diameters.Add(target.Data.diameter);
+                    maxFootprintRadius = Math.Max(maxFootprintRadius, target.FootprintRadius);
+                }
             }
             foreach (var train in moving)
             {
@@ -120,6 +126,7 @@ namespace BlackHole
             while (nextHint < hintSizes.Count && hintSizes[nextHint] <= Radius * 2) nextHint++;
             hintUntil.Clear();
             LastUnlocked = null;
+            BlockedBySize = null;
             stages.Clear();
             falling.Clear();
             leaning.Clear();
@@ -410,7 +417,7 @@ namespace BlackHole
             double dx = X - ax, dz = Z - az;
             double lengthSquared = dx * dx + dz * dz;
             double inverse = lengthSquared > 0 ? 1 / lengthSquared : 0;
-            double padding = Radius + 5;
+            double padding = Radius + maxFootprintRadius;
             int minX = Cell(Math.Min(ax, X) - padding), maxX = Cell(Math.Max(ax, X) + padding);
             int minZ = Cell(Math.Min(az, Z) - padding), maxZ = Cell(Math.Max(az, Z) + padding);
             candidates.Clear();
@@ -419,24 +426,21 @@ namespace BlackHole
                     candidates.AddRange(grid[x + z * cells]);
 
             stamp++;
+            BlockedBySize = null;
+            double nearestBlocked = double.PositiveInfinity;
+            double radiusSquared = Radius * Radius;
             double leanAmount = 1 - Math.Exp(-22 * dt);
             foreach (var target in candidates)
             {
                 var form = target.Data;
-                if (Radius * 2 < form.diameter) continue;
                 double t = Clamp(((target.X - ax) * dx + (target.Z - az) * dz) * inverse, 0, 1);
                 double holeX = ax + dx * t, holeZ = az + dz * t;
                 double relativeX = holeX - target.X, relativeZ = holeZ - target.Z;
-                double distance = Distance(relativeX, relativeZ);
-                double span = Math.Max(form.width, form.length);
-                if (distance > Radius + span * .35 || OccupiedTrack(target)) continue;
-                target.Stamp = stamp;
-                double forwardX = Math.Sin(target.Yaw) * form.length * .33;
-                double forwardZ = Math.Cos(target.Yaw) * form.length * .33;
-                double nearSupport = Math.Min(Distance(relativeX - forwardX, relativeZ - forwardZ),
-                    Distance(relativeX + forwardX, relativeZ + forwardZ));
-                double centerLimit = Radius - (form.mass >= 45 ? span * .31 : 0);
-                if (nearSupport <= Radius && distance <= centerLimit)
+                double distanceSquared = relativeX * relativeX + relativeZ * relativeZ;
+                double reach = Radius + target.FootprintRadius;
+                if (distanceSquared > reach * reach || OccupiedTrack(target)) continue;
+                bool fits = Radius * 2 >= form.diameter;
+                if (fits && distanceSquared <= radiusSquared)
                 {
                     Remove(target);
                     target.StartFall(holeX, holeZ, Radius);
@@ -445,10 +449,18 @@ namespace BlackHole
                 }
                 else
                 {
-                    if (target.Pitch == 0 && target.Roll == 0) leaning.Add(target);
-                    target.TipToward(holeX, holeZ);
-                    target.Pitch += (target.TipPitch * .18 - target.Pitch) * leanAmount;
-                    target.Roll += (target.TipRoll * .18 - target.Roll) * leanAmount;
+                    bool wasLeaning = target.HasSupportTilt;
+                    if (!target.ApplySupport(relativeX, relativeZ, Radius, leanAmount)) continue;
+                    if (target.HasSupportTilt)
+                    {
+                        if (!wasLeaning) leaning.Add(target);
+                        target.Stamp = stamp;
+                    }
+                    if (!fits && distanceSquared < nearestBlocked)
+                    {
+                        BlockedBySize = target;
+                        nearestBlocked = distanceSquared;
+                    }
                 }
             }
             for (int i = leaning.Count - 1; i >= 0; i--)
@@ -456,11 +468,9 @@ namespace BlackHole
                 var target = leaning[i];
                 if (target.State == TargetState.Standing)
                 {
-                    if (target.Stamp == stamp) continue;
-                    target.Pitch *= 1 - leanAmount;
-                    target.Roll *= 1 - leanAmount;
-                    if (Math.Abs(target.Pitch) + Math.Abs(target.Roll) > .002) continue;
-                    target.Pitch = target.Roll = 0;
+                    if (target.Present && target.Stamp == stamp) continue;
+                    target.UpdateSupport(0, 0, target.Present ? leanAmount : 1);
+                    if (target.HasSupportTilt) continue;
                 }
                 RemoveAtSwap(leaning, i);
             }
