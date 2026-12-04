@@ -110,12 +110,12 @@ def render(data, output):
     field_draw.rectangle(outline, outline=(239, 246, 232), width=2)
 
     prepared = {}
-    for key, x, z, yaw in sorted(data["objects"], key=lambda entry: entry[2]):
+    for key, x, z, yaw, y in sorted(data["objects"], key=lambda entry: entry[2]):
         yaw = round(yaw, 7)
         cache_key = key, yaw
         if cache_key not in prepared:
             prepared[cache_key] = triangles(data["meshes"][key], yaw)
-        sx, sy = project(x, 0, z)
+        sx, sy = project(x, y, z)
         paint(field_draw, prepared[cache_key], ox+sx*WORLD_SCALE, oy+sy*WORLD_SCALE, WORLD_SCALE)
 
     district_font = load_font(32, True) if data.get("districts") else None

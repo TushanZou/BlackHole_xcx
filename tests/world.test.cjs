@@ -22,9 +22,9 @@ const { createSpawns, Geometry, groundGeometry, modelGeometry } = require('../ga
 const { CityStressTest, MotionProbe } = require('../game-src/scripts/Performance.ts');
 const { MAP_FEATURES } = require('../game-src/scripts/MapFeatures.ts');
 const { createMapWorld } = require('../game-src/scripts/MapPopulation.ts');
-const { mapInteractions } = require('../game-src/scripts/MapInteractions.ts');
-const { MAP_CHOICES, THEMES, THEME_CELL, districtAt, lakeJoins, lakeOutline, mapScoreKey, requiresDryFoundation,
-  themeShoreline, themeSpawns } = require('../game-src/scripts/ThemeMaps.ts');
+const { interactionLot, mapInteractions } = require('../game-src/scripts/MapInteractions.ts');
+const { MAP_CHOICES, THEMES, THEME_CELL, WATER_BRIDGES, districtAt, lakeJoins, lakeOutline, mapScoreKey, requiresDryFoundation,
+  themeShoreline, themeSpawns, themeWaterElevation } = require('../game-src/scripts/ThemeMaps.ts');
 const { themeGround, sceneryGeometry } = require('../game-src/scripts/ThemeGeometry.ts');
 resolveGeometry.deregister();
 
@@ -623,35 +623,227 @@ test('lake shorelines stay inside their tiles and neighboring basins meet throug
   assert.equal(themeShoreline(desert)(70,56,0,0),false);
 });
 
-test('rendered lakes and channels cover land decoration with bridge decks above the water', () => {
-  function surfaceAt({positions,indices,colors}, x, z) {
-    let top = -Infinity, color;
+test('land ends at the waterline and raised bridges connect dry approaches', () => {
+  function surfacesAt({positions,indices,colors}, x, z) {
+    const hits = [];
     for (let i=0; i<indices.length; i+=3) {
       const vertices = indices.slice(i,i+3).map(index => positions.slice(index*3,index*3+3));
-      const height = vertices[0][1];
-      if (height < top) continue;
       const sides = vertices.map(([ax,,az],j) => {
         const [bx,,bz] = vertices[(j+1)%3];
         return (bx-ax)*(z-az) - (bz-az)*(x-ax);
       });
-      if (!sides.every(side => side >= 0) && !sides.every(side => side <= 0)) continue;
-      top = height;
+      const area = sides.reduce((sum,side) => sum+side,0);
+      if (area >= -1e-9 || sides.some(side => side > 1e-9)) continue;
+      const height = vertices.reduce((sum,[,y],j) => sum+y*sides[(j+1)%3]/area,0);
       const rgb = colors.slice(indices[i]*4,indices[i]*4+3).map(value => Math.round(value*255));
-      color = rgb[0]*0x10000 + rgb[1]*0x100 + rgb[2];
+      const color = rgb[0]*0x10000 + rgb[1]*0x100 + rgb[2];
+      hits.push({height,color});
     }
-    return color;
+    return hits.sort((a,b) => b.height-a.height);
   }
 
-  const checks = [
+  const waterChecks = [
     ['grassland',2,-82,theme => theme.terrain],
-    ['forest',-78,63,() => 0x6CABA5],
-    ['snow',34,89,theme => theme.landform.bed],
+    ['grassland',15,15,theme => theme.landform.bed],
+    ['grassland',22,28,theme => theme.terrain],
+    ['forest',-78,63,theme => theme.terrain],
+    ['forest',-62,0,theme => theme.terrain],
+    ['desert',86,58,() => 0xC1C8CE],
     ['cyberpunk',70,69,() => 0x345D6A],
-    ['cyberpunk',70,56,() => 0x596777],
+    ['pirate',-92,14,theme => theme.landform.bed],
+    ['pirate',-42,42,theme => theme.landform.bed],
+    ['pirate',-32,-26,theme => theme.terrain],
+    ['snow',41.5,5,theme => theme.landform.bed],
+    ['snow',34,89,theme => theme.landform.bed],
+    ['volcano',-84,-12,theme => theme.terrain],
+    ['volcano',-62,0,theme => theme.terrain],
+    ['farm',-44,-46,() => 0x569E9B],
+    ['ruins',-10,-34,theme => theme.terrain],
+    ['ruins',42,4,theme => theme.landform.bed],
+    ['ruins',22,56,theme => theme.terrain],
   ];
-  for (const [id,x,z,expected] of checks) {
-    const theme = THEMES.find(theme => theme.id === id);
-    assert.equal(surfaceAt(themeGround(theme),x*MAP_SCALE,z*MAP_SCALE),expected(theme),`${id} ${x},${z}`);
+  const meshes = new Map();
+  const themeFor = id => THEMES.find(theme => theme.id === id);
+  const layers = (id,x,z) => {
+    if (!meshes.has(id)) meshes.set(id,themeGround(themeFor(id)));
+    return surfacesAt(meshes.get(id),x*MAP_SCALE,z*MAP_SCALE);
+  };
+  for (const [id,x,z,waterColor] of waterChecks) {
+    const hits = layers(id,x,z);
+    assert.deepEqual(new Set(hits.map(hit => hit.color)),new Set([waterColor(themeFor(id))]),`${id} ${x},${z}`);
+    assert.ok(hits.every(hit => hit.height < -.5),`${id} recessed surface at ${x},${z}`);
+  }
+  const canyon = layers('desert',7,-57);
+  assert.equal(canyon[0]?.color,0x70443E);
+  assert.ok(canyon[0]?.height < -3);
+  const desert = themeFor('desert');
+  const desertBridges = themeSpawns(desert).filter(spawn => spawn.scenery.shape === 'desertBridge');
+  for (const {x,z,yaw,scenery} of desertBridges) {
+    const halfSpan = scenery.length/2, dx = Math.sin(yaw), dz = Math.cos(yaw);
+    const model = sceneryGeometry(scenery);
+    for (const end of [-1,1]) {
+      for (const distance of [halfSpan-.2,halfSpan+1.6]) {
+        for (const side of [-.65,0,.65]) {
+          const px = x+end*distance*dx+side*dz, pz = z+end*distance*dz-side*dx;
+          const hits = layers(desert.id,px,pz);
+          assert.ok(hits.some(hit => hit.color === desert.path && hit.height > 0),
+            `desert bridge at ${x},${z} has road along its axis at ${px},${pz}`);
+          assert.ok(hits.every(hit => hit.height > -.1),`desert approach at ${px},${pz} rests on dry ground`);
+        }
+      }
+      const deck = surfacesAt(model,0,end*scenery.length*MAP_SCALE*.497)[0]?.height;
+      const lip = layers(desert.id,x+end*(halfSpan+.06)*dx,z+end*(halfSpan+.06)*dz)[0]?.height;
+      const foot = layers(desert.id,x+end*(halfSpan+4)*dx,z+end*(halfSpan+4)*dz)[0]?.height;
+      assert.ok(Math.abs(deck-lip) < .1,`desert bridge at ${x},${z} meets its ramp`);
+      assert.ok(foot < .2,`desert bridge approach at ${x},${z} meets the road`);
+    }
+    assert.ok(layers(desert.id,x,z)[0]?.height < -3,`desert bridge at ${x},${z} spans the canyon`);
+  }
+
+  for (const [id,x,z,color] of [
+    ['forest',-75.75,-92.75,0x8C8264], ['pirate',-98.25,-29.25,0xEAD7A5], ['pirate',28,-4,0xAD865E],
+    ['snow',-32.25,-95.75,0xBBCDD0], ['ruins',15.25,78.25,0xA8A58C],
+    ['cyberpunk',70,56,0x596777],
+  ]) {
+    assert.equal(layers(id,x,z)[0]?.color,color,`${id} ${x},${z}`);
+  }
+  const farm = themeFor('farm'), dryFarm = themeShoreline(farm);
+  const southBridge = themeSpawns(farm).filter(spawn => spawn.scenery.shape === 'farmBridge')
+    .sort((a,b) => b.z-a.z)[0];
+  const bridgeLength = southBridge.scenery.length/MAP_SCALE, bridgeWidth = southBridge.scenery.width/MAP_SCALE;
+  const dx = Math.sin(southBridge.yaw), dz = Math.cos(southBridge.yaw);
+  for (const end of [-1,1]) {
+    const x = southBridge.x+end*dx*bridgeLength*.49, z = southBridge.z+end*dz*bridgeLength*.49;
+    for (const side of [-1,0,1]) {
+      assert.ok(dryFarm(x+side*dz*bridgeWidth*.4,z-side*dx*bridgeWidth*.4,0,0),`farm bridge landing ${end}`);
+    }
+    assert.ok(layers(farm.id,x,z).some(hit => hit.color === farm.path && hit.height > 0),`farm bridge road ${end}`);
+  }
+  assert.equal(layers(farm.id,southBridge.x,southBridge.z)[0]?.color,0x569E9B);
+  for (const [x,z] of [[-32.7,39.775],[-24,40.25]]) {
+    assert.ok(dryFarm(x,z,1.275,1.275),`farm east approach at ${x},${z}`);
+    assert.ok(layers(farm.id,x,z).some(hit => hit.color === farm.path));
+  }
+  const pirate = themeFor('pirate'), dryPirate = themeShoreline(pirate);
+  const pierIsland = layers(pirate.id,56,61);
+  assert.equal(pierIsland[0]?.color,0x756D60);
+  assert.ok(pierIsland.every(hit => hit.color !== pirate.ground));
+  assert.ok(dryPirate(...interactionLot(pirate.id).slice(0,4)));
+  assert.ok(layers(pirate.id,-84,11.8).some(hit => hit.color === 0x76837D));
+  assert.ok(layers(pirate.id,-84,12.4).every(hit => hit.color !== 0x76837D));
+  const dockFloor = districtAt(pirate,0,1).floor;
+  assert.ok(layers(pirate.id,-74.7,-49).some(hit => hit.color === dockFloor && Math.abs(hit.height-.0062) < 1e-8));
+  assert.ok(layers(pirate.id,-73.8,-49).every(hit => hit.color !== dockFloor || Math.abs(hit.height-.0062) > 1e-8));
+  for (const point of [[-84,-29],[-57,-21],[-2,-25],[28,0],[53,31],[80,38],[87,47]]) {
+    assert.ok(dryPirate(...point,0,0),`island at ${point}`);
+    const hits = layers(pirate.id,...point);
+    assert.ok(hits.some(hit => hit.color === 0xEAD7A5),`sand at ${point}`);
+    assert.ok(hits.every(hit => hit.height > -.1),`dry surface at ${point}`);
+  }
+  const reef = pirate.landform.path;
+  for (let i=1; i<reef.length; i++) {
+    const [x,z] = reef[i-1], [toX,toZ] = reef[i];
+    const dx = toX-x, dz = toZ-z, steps = Math.ceil(Math.hypot(dx,dz)*4);
+    for (let step=0; step<=steps; step++) {
+      const t = step/steps;
+      assert.ok(!dryPirate(x+dx*t,z+dz*t,0,0),`reef stays between islands from ${reef[i-1]} to ${reef[i]}`);
+    }
+  }
+
+  const bridges = [
+    ['grassland',[12.5,9],...WATER_BRIDGES.grassland[0],theme => theme.landform.bed],
+    ['forest',[-52.4,-35.2],...WATER_BRIDGES.forest[0],theme => theme.terrain],
+    ['pirate',[-41.5,11],...WATER_BRIDGES.pirate[0],theme => theme.ground],
+    ['pirate',[71.5,41.15],...WATER_BRIDGES.pirate[1],theme => theme.landform.bed],
+    ['snow',[-83.7,8.3],...WATER_BRIDGES.snow[0],theme => theme.terrain],
+    ['snow',[41,-7],...WATER_BRIDGES.snow[1],theme => theme.landform.bed],
+    ['volcano',[-37.9,38.7],[-40.8,41.9],[-35,35.5],theme => theme.landform.bed],
+    ['ruins',[38.3,32],...WATER_BRIDGES.ruins[0],theme => theme.landform.bed],
+  ];
+  for (const [id,mid,from,to,waterColor] of bridges) {
+    const theme = themeFor(id), hits = layers(id,...mid);
+    assert.ok(hits[0]?.height >= .4,`${id} bridge deck`);
+    const beneath = hits.filter(hit => hit.height < .10);
+    assert.deepEqual(new Set(beneath.map(hit => hit.color)),
+      new Set([waterColor(theme)]),`${id} water under bridge`);
+    assert.ok(beneath.every(hit => hits[0].height-hit.height > 1),`${id} bridge clearance`);
+    const dry = themeShoreline(theme);
+    for (const end of [from,to]) {
+      assert.ok(dry(...end,0,0),`${id} bridge approach`);
+      assert.ok(layers(id,...end).some(hit => hit.color === theme.path),`${id} road at bridge approach`);
+    }
+  }
+
+  const forest = themeFor('forest');
+  const waterLevel = themeWaterElevation(forest.id);
+  for (const point of [[-68,-76],[-62,0],[-47,83]]) {
+    const water = layers(forest.id,...point).filter(hit => hit.color === forest.terrain);
+    assert.ok(water.length > 0, `forest water at ${point}`);
+    assert.ok(water.every(hit => Math.abs(hit.height-waterLevel) < 1e-8), `forest water level at ${point}`);
+  }
+
+  const snow = themeFor('snow'), ruins = themeFor('ruins');
+  for (const [theme,points] of [[snow,[[28,-27],[29,-16],[23.1,-11.5]]],[ruins,[[28,-19],[29,1],[37,16]]]]) {
+    const dry = themeShoreline(theme);
+    for (const point of points) {
+      assert.ok(dry(...point,1.5,1.5),`${theme.id} paving at ${point} is clear of the waterway`);
+      const hits = layers(theme.id,...point);
+      assert.ok(hits.some(hit => hit.height > 0),`${theme.id} paving is rendered at ${point}`);
+      assert.ok(hits.every(hit => hit.height > -.1),`${theme.id} paving has a dry surface at ${point}`);
+    }
+  }
+
+  for (const theme of [themeFor('grassland'),forest,pirate,snow,ruins]) {
+    const dry = themeShoreline(theme);
+    const halfWidth = theme.id === 'pirate' ? 1.9 : 1.275;
+    for (const path of theme.paths) {
+      for (let i=1; i<path.length; i++) {
+        const from = path[i-1], to = path[i];
+        if (WATER_BRIDGES[theme.id].some(([start,end]) => from === start && to === end)) continue;
+        const [dx,dz] = [to[0]-from[0],to[1]-from[1]];
+        const point = t => [from[0]+dx*t,from[1]+dz*t];
+        const length = Math.hypot(dx,dz), steps = Math.ceil(length*2);
+        for (let step=0; step<=steps; step++) {
+          assert.ok(dry(...point(step/steps),halfWidth,halfWidth),`${theme.id} trail has a dry footprint from ${from} to ${to}`);
+        }
+        const [x,z] = point(.5);
+        for (const side of theme.id === 'pirate' ? [-1.75,0,1.75] : [0]) {
+          const hits = layers(theme.id,x+dz*side/length,z-dx*side/length);
+          assert.ok(hits.some(hit => hit.color === theme.path && hit.height > 0),
+            `${theme.id} trail is rendered from ${from} to ${to} at offset ${side}`);
+        }
+      }
+    }
+  }
+});
+
+test('bank faces point into recesses and stay clear of waterway junctions', () => {
+  const forest = THEMES.find(theme => theme.id === 'forest');
+  const dry = themeShoreline(forest);
+  const {positions,normals,indices} = themeGround(forest);
+  let walls = 0;
+  for (let i=0; i<indices.length; i+=3) {
+    const [nx,ny,nz] = normals.slice(indices[i]*3,indices[i]*3+3);
+    const vertices = indices.slice(i,i+3).map(index => positions.slice(index*3,index*3+3));
+    if (Math.abs(ny) > 1e-6 || Math.min(...vertices.map(point => point[1])) > -.4) continue;
+    const [[ax,,az],[bx,,bz],[cx,,cz]] = vertices;
+    if (Math.max(Math.hypot(bx-ax,bz-az),Math.hypot(cx-ax,cz-az)) < .04) continue;
+    const x = (ax+bx+cx)/(3*MAP_SCALE), z = (az+bz+cz)/(3*MAP_SCALE);
+    assert.ok(dry(x-nx*.002,z-nz*.002,0,0),`land behind wall at ${x},${z}`);
+    assert.ok(!dry(x+nx*.002,z+nz*.002,0,0),`water in front of wall at ${x},${z}`);
+    walls++;
+  }
+  assert.ok(walls > 100);
+});
+
+test('fish start and reset at the lowered water level', () => {
+  for (const id of ['forest','pirate']) {
+    const {world} = createMapWorld(id);
+    const fish = world.targets.filter(target => target.spawn.scenery?.shape === 'fish');
+    assert.ok(fish.length > 0);
+    assert.ok(fish.every(target => Math.abs(target.y-themeWaterElevation(id)) < .1));
+    world.reset();
+    assert.ok(fish.every(target => Math.abs(target.y-themeWaterElevation(id)) < .1));
   }
 });
 
@@ -829,7 +1021,11 @@ test('ten themed maps have distinct layouts, local records and complete prop set
     }
     assert.ok(spawns.every(({x,z}) => Math.abs(x) <= LAYOUT_LIMIT && Math.abs(z) <= LAYOUT_LIMIT), theme.name);
     const base = themeGround(theme).positions;
-    assert.ok(Math.abs(base[0]) >= LIMIT + MAX_DIAMETER/2, theme.name);
+    for (const axis of [0,2]) {
+      const outer = base.filter((_,index) => index % 3 === axis);
+      assert.ok(Math.min(...outer) <= -LIMIT-MAX_DIAMETER/2, theme.name);
+      assert.ok(Math.max(...outer) >= LIMIT+MAX_DIAMETER/2, theme.name);
+    }
   }
 });
 

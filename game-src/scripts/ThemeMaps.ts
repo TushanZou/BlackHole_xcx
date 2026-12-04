@@ -25,12 +25,45 @@ export type ThemeMap = Omit<ThemeTemplate, 'props'> & {
 };
 export type MapChoice = { id: string; name: string; detail: string; accent: number };
 
+const GRASSLAND_BRIDGE = [[6,9],[19,9]] as const;
+const FOREST_BRIDGE = [[-64,-41.75],[-40.2,-28.3]] as const;
+const PIRATE_WEST_BRIDGE = [[-51.5,11],[-31.5,11]] as const;
+const PIRATE_EAST_BRIDGE = [[66.25,29.9],[76.75,52.4]] as const;
+const SNOW_LAKE_BRIDGE = [[-96,6.32],[-71,10.32]] as const;
+const SNOW_GLACIER_BRIDGE = [[35,-7],[48,-7]] as const;
+const RUINS_BRIDGE = [[32,32],[45,32]] as const;
+const FARM_SOUTH_BRIDGE = [[-49.4,42.15],[-37.4,41.05]] as const;
+const FOREST_WATER = 0x375F68;
+export const DESERT_CANYON: readonly Point[] = [[-20,-100],[-12,-79],[0,-64],[14,-50],[30,-45],[54,-34],[75,-17],[99,-16]];
+export const DESERT_BRIDGE_DECK = .815;
+const DESERT_BRIDGE: Scenery = { id: 'desert-canyon-bridge', label: '峡谷石拱桥', shape: 'desertBridge',
+  main: 0xBD865F, accent: 0xF0C68D, diameter: 12.6, mass: 97, width: 3.55, length: 11.55, height: 2.06, duration: .71 };
+const CANYON_SEGMENTS = pathSegments(DESERT_CANYON);
+export const DESERT_CROSSINGS = [1,3,5].map(index => {
+  const { from, dx, dz, length } = CANYON_SEGMENTS[index];
+  const x = from[0]+dx*length/2, z = from[1]+dz*length/2;
+  const halfSpan = DESERT_BRIDGE.length/2, approach = halfSpan+4.3;
+  const halfEntranceWidth = DESERT_BRIDGE.width*.37;
+  const deckY = DESERT_BRIDGE.height*DESERT_BRIDGE_DECK;
+  const road: readonly Point[] = [[x-dz*approach,z+dx*approach],[x,z],[x+dz*approach,z-dx*approach]];
+  return { x, z, yaw: Math.atan2(dz,-dx), road, approach, halfSpan, halfEntranceWidth, deckY };
+});
+
+export const WATER_BRIDGES: Partial<Record<ThemeId, readonly (readonly [Point,Point])[]>> = {
+  grassland: [GRASSLAND_BRIDGE],
+  forest: [FOREST_BRIDGE],
+  pirate: [PIRATE_WEST_BRIDGE,PIRATE_EAST_BRIDGE],
+  snow: [SNOW_LAKE_BRIDGE,SNOW_GLACIER_BRIDGE],
+  volcano: [[[-40.8,41.9],[-35,35.5]]],
+  ruins: [RUINS_BRIDGE],
+};
+
 const TEMPLATES: ThemeTemplate[] = [
   {
     id: 'grassland', name: '风吹草原',
     ground: 0x8DA75E, patch: 0xA8BC70, terrain: 0x5B9F9C, path: 0xD0BA82, sky: 0xAEC69A, accent: 0xDDE69A,
     rows: ['aa~~aab','aab~aba','a~a~a*a','abasaab','aaab~aa','a*a~~ab','abaa~aa'],
-    paths: [[[-100,12],[-44,9],[-14,9],[16,18],[56,12],[100,33]], [[-54,-88],[-38,-36],[-36,10],[-52,64],[-72,93]]],
+    paths: [[[-100,12],[-44,9],[-14,9],...GRASSLAND_BRIDGE,[56,12],[100,33]], [[-54,-88],[-38,-36],[-36,10],[-52,64],[-72,93]]],
     props: [
       ['草籽袋','seed',0xCBB779,0xE8D59A], ['野花丛','flower',0x638A54,0xF1CA67],
       ['牧草卷','drum',0xD8B254,0xF5D38A], ['草原路碑','totem',0x92745A,0xE8CB88],
@@ -40,9 +73,12 @@ const TEMPLATES: ThemeTemplate[] = [
   },
   {
     id: 'forest', name: '深绿森林',
-    ground: 0x506C4B, patch: 0x67835A, terrain: 0x375F68, path: 0xAA8867, sky: 0x89A694, accent: 0xB5DC9E,
+    ground: 0x506C4B, patch: 0x67835A, terrain: FOREST_WATER, path: 0xAA8867, sky: 0x89A694, accent: 0xB5DC9E,
     rows: ['baabaa*','a~~~aba','a~aabaa','b~asbaa','a~aaaba','a~~abaa','ba~a*ab'],
-    paths: [[[-92,-72],[-61,-40],[-27,-21],[-16,11],[24,27],[60,15],[96,45]], [[-20,-100],[-5,-60],[-15,-22],[-16,11],[-35,44],[0,95]]],
+    paths: [
+      [[-92,-72],...FOREST_BRIDGE,[-27,-21],[-16,11],[24,27],[60,15],[96,45]],
+      [[-20,-100],[-4,-82],[15,-71],[18,-53],[16,-42],[-15,-26],[-16,11],[-9,36],[-10,80],[0,95]],
+    ],
     props: [
       ['松果','seed',0x996348,0xC08A5E], ['红伞蘑菇','mushroom',0xE0A878,0xBD5D59],
       ['倒木','log',0x8C6D4D,0xCB9B67], ['林中小树','tree',0x476F54,0x729662],
@@ -55,9 +91,9 @@ const TEMPLATES: ThemeTemplate[] = [
     ground: 0xD0A66D, patch: 0xDDB984, terrain: 0x559D91, path: 0xE9CC9C, sky: 0xD9BE89, accent: 0xFFE1A0,
     rows: ['aaaab*a','abaaaab','aa~aabb','a~~sbaa','ab~~aaa','bbaaa~~','a*aabb~'],
     paths: [
-      [[-98,31],[-59,43],[-40,35],[-19,14],[-7,8],[14,1],[46,-5],[64.5,-25.5],[78,-43],[88,-61]],
-      [[-95,-57],[-63,-56],[-39,-45],[-16,-54],[-6,-71.5],[13,-84],[51,-84]],
-      [[61,92],[51,56],[37,29],[16,9],[10,-20],[17,-38],[22,-47.5],[33,-60],[52,-67]],
+      [[-98,31],[-59,43],[-40,35],[-19,14],[-7,8],[14,1],[46,-5],...DESERT_CROSSINGS[2].road,[78,-43],[88,-61]],
+      [[-95,-57],[-63,-56],[-39,-45],[-16,-54],...DESERT_CROSSINGS[0].road,[13,-84],[51,-84]],
+      [[61,92],[51,56],[37,29],[16,9],[10,-20],...DESERT_CROSSINGS[1].road,[33,-60],[52,-67]],
       [[-58,-51],[-57,-30],[-76,1],[-62,33],[-52,68],[-72,90]],
     ],
     props: [
@@ -83,7 +119,16 @@ const TEMPLATES: ThemeTemplate[] = [
     id: 'pirate', name: '海盗湾',
     ground: 0x5EA6A0, patch: 0xD9C189, terrain: 0x46868D, path: 0xAD865E, sky: 0x8BC7C0, accent: 0xF0CD89,
     rows: ['aa~baa*','aba~aba','aa~a~aa','aabsaba','a~ab~ab','baab~aa','a*~aaba'],
-    paths: [[[-100,11],[-42,11],[-10,11],[16,-8],[48,-8],[75,18],[98,18]], [[-55,-95],[-55,-37],[-42,-12],[-42,45],[-54,69],[-54,100]], [[57,-100],[57,10],[77,53],[77,100]]],
+    paths: [
+      [[-93,2],[-84,5],[-76,2]],
+      [[-63,1],[-57,6],[-53.7,11],...PIRATE_WEST_BRIDGE,[-27,11],[-22,4]],
+      [[-8,6],[0,1],[8,-5]], [[20,-5],[28,-4],[36,-2]], [[49,-7],[56,0],[63,6]], [[77,26],[84,28],[91,26]],
+      [[-56,-92],[-55,-77]], [[-55,-64],[-55,-49]], [[-56,-37],[-55,-29],[-51,-21]],
+      [[-34,24],[-28,28],[-23,34]], [[-49,51],[-55,57],[-57,63]], [[-55,77],[-55,91]],
+      [[57,-93],[56,-77]], [[56,-64],[56,-48]], [[56,-36],[56,-20]], [[57,-8],[56,9]],
+      [[53,21],[57,26],[64.85,26.9],...PIRATE_EAST_BRIDGE,[78.15,55.4],[81,56],[84,63]],
+      [[83,76],[84,92]],
+    ],
     props: [
       ['贝壳碎片','rock',0xE8C1A7,0xF5E5C9], ['绳索桶','drum',0x987153,0xD4AD73],
       ['藏宝箱','crate',0xAD7548,0xF1C972], ['码头灯','lantern',0x79584D,0xF3BF68],
@@ -95,7 +140,10 @@ const TEMPLATES: ThemeTemplate[] = [
     id: 'snow', name: '极光雪原',
     ground: 0xB8CFD9, patch: 0xE0E9E5, terrain: 0x77AABF, path: 0xB0B9C0, sky: 0xA7BFCF, accent: 0xDAF4F6,
     rows: ['aba~a*b','baa~~aa','abaaa~a','~basbab','aaabaa~','a*aa~ab','baa~aab'],
-    paths: [[[-98,6],[-48,14],[-11,8],[21,-12],[63,-2],[100,12]], [[-65,91],[-46,56],[-11,8],[-22,-28],[-9,-56],[33,-100]]],
+    paths: [
+      [[-98,6],...SNOW_LAKE_BRIDGE,[-48,14],[-11,8],[21,-12],...SNOW_GLACIER_BRIDGE,[63,-2],[100,12]],
+      [[-65,91],[-46,56],[-11,8],[-22,-28],[-23,-54],[-29,-76],[-40,-100]],
+    ],
     props: [
       ['雪球','rock',0xEBF4EE,0xCEDDE4], ['冰晶簇','crystal',0x83B4CC,0xD7F4E9],
       ['雪人','snowman',0xEAF0E9,0xCB806A], ['积雪松','pine',0x5E8290,0xE3F0EB],
@@ -122,7 +170,7 @@ const TEMPLATES: ThemeTemplate[] = [
     paths: [
       [[-100,10],[-66,11],[-42.5,14],[-19,11],[-7,9],[26,12],[57,20],[97,20]],
       [[-96,-53],[-61,-57],[-50,-64],[-42,-65.5],[-26,-58],[24,-51],[56,-46],[93,-51]],
-      [[-100,55],[-65,63],[-38.5,54.5],[-20,42],[1,35],[29,32],[52,40],[66,56],[67,91]],
+      [[-100,55],[-65,63],...FARM_SOUTH_BRIDGE,[-28,38.5],[-20,42],[1,35],[29,32],[52,40],[66,56],[67,91]],
       [[37,-97],[42,-67],[42,-30],[42,-7],[31,13],[44,54],[31,98]],
     ],
     props: [
@@ -148,7 +196,10 @@ const TEMPLATES: ThemeTemplate[] = [
     id: 'ruins', name: '古代遗迹',
     ground: 0x7F8B66, patch: 0xA39F80, terrain: 0x658F87, path: 0xC1B694, sky: 0xA7B29B, accent: 0xDCCCA1,
     rows: ['aa*abaa','bbaaa~b','aba~baa','abasaab','~~ababa','aaba~ab','baa*aab'],
-    paths: [[[-100,-14],[-72,-14],[-72,11],[-10,11],[14,32],[44,32],[44,60],[97,60]], [[-37,99],[-37,54],[-10,11],[-10,-33],[17,-58],[55,-58],[55,-99]]],
+    paths: [
+      [[-100,-14],[-72,-14],[-72,11],[-10,11],[14,32],...RUINS_BRIDGE,[44,60],[97,60]],
+      [[-37,99],[-37,54],[-10,11],[-19,-8],[-19,-39],[-11,-48],[31,-58],[39,-68],[55,-89],[55,-99]],
+    ],
     props: [
       ['浮雕碎片','rock',0xA79878,0xDBCA9E], ['遗迹陶罐','drum',0xA9765C,0xCBAC84],
       ['苔石碑','totem',0x8A896C,0xB1AE85], ['整根石柱','pillar',0xB4A587,0xD2C3A1],
@@ -226,6 +277,11 @@ const SIGNATURES: Record<ThemeId, readonly [string,SceneryShape,number,number,nu
 
 export const THEME_CELL = 28;
 export const WATER_LEVEL = .009;
+const WATER_ELEVATIONS: Record<ThemeId,number> = {
+  grassland: -.95, forest: -1.24, desert: -1.32, cyberpunk: -1.4, pirate: -.88,
+  snow: -1.10, volcano: -1.65, farm: -.72, space: WATER_LEVEL, ruins: -1.18,
+};
+export const themeWaterElevation = (id: ThemeId) => WATER_ELEVATIONS[id];
 const LAKE_RADII = [13.4, 12.6] as const;
 const DESERT_LAKE_RADII = [13.1, 11.8] as const;
 export const ISLAND_RADII = [14.7, 13.5] as const;
@@ -239,6 +295,10 @@ export function patchOutline(x: number, z: number, width: number, length: number
     const edge = 1 + Math.sin(angle*3 + seed) * .09 + Math.sin(angle*5 - seed) * .06;
     return [x+Math.cos(angle)*width*edge, z-Math.sin(angle)*length*edge];
   });
+}
+
+export function pirateIslandOutline(row: number, col: number) {
+  return patchOutline((col-3)*THEME_CELL,(row-3)*THEME_CELL,...ISLAND_RADII,row*3.1+col*1.7);
 }
 
 export function ribbonOutline([ax,az]: Point, [bx,bz]: Point, width: number): Point[] {
@@ -298,6 +358,34 @@ export function lakeJoins(theme: ThemeMap, row: number, col: number, bank = 0): 
   return joins;
 }
 
+export function waterwayOutlines(path: readonly Point[], width: number, sides: number): Point[][] {
+  return path.flatMap(([x,z],i) => {
+    const cap: Point[] = Array.from({ length: sides }, (_, vertex) => {
+      const angle = vertex*2*Math.PI/sides;
+      return [x+Math.cos(angle)*width/2,z-Math.sin(angle)*width/2];
+    });
+    return i ? [ribbonOutline(path[i-1],path[i],width),cap] : [cap];
+  });
+}
+
+export function themeBasins(theme: ThemeMap) {
+  const basins: { outline: Point[]; center?: Point }[] = [];
+  if (theme.id === 'space') return basins; // Lunar craters are dry terrain.
+  for (const [row, cells] of theme.rows.entries()) {
+    for (const [col, cell] of [...cells].entries()) {
+      const x = (col-3)*THEME_CELL, z = (row-3)*THEME_CELL, seed = row*3.1+col*1.7;
+      if (cell === '~') {
+        basins.push({ outline: lakeOutline(x,z,seed,theme.id === 'desert'), center: [x,z] });
+        for (const outline of lakeJoins(theme,row,col)) basins.push({ outline });
+      } else if (!(theme.id === 'farm' && Object.values(FARM_YARDS).some(([px,pz]) => x === px && z === pz)) &&
+        districtAt(theme,col,row).layout === 'fishPonds') {
+        basins.push({ outline: pondOutline(x,z,seed), center: [x+POND_OFFSET,z] });
+      }
+    }
+  }
+  return basins;
+}
+
 export const FARM_CREEK: readonly Point[] = [[-38,-100],[-43,-75],[-41,-56],[-47,-36],[-39,-17],
   [-40,4],[-45,24],[-43,46],[-34,63],[-30,83],[-28,100]];
 export const FARM_CREEK_WIDTH = 4.3;
@@ -328,18 +416,19 @@ export const FARM_STREET_PAINT = [
 const LANDFORMS: Partial<Record<ThemeId, Landform>> = {
   grassland: { surface: 'stream', width: 5.7, edge: 0x91B69B, bed: 0x57A4A2, trim: 0xB2D1A2,
     path: [[-20,-100],[-11,-68],[-23,-41],[-2,-17],[9,2],[18,24],[27,45],[28,72],[27,100]] },
-  forest: { surface: 'stream', width: 5.4, edge: 0x72958B, bed: 0x458589, trim: 0x9AB7A2,
+  forest: { surface: 'stream', width: 5.4, edge: 0x72958B, bed: FOREST_WATER, trim: 0x9AB7A2,
     path: [[-73,-99],[-68,-76],[-52,-56],[-58,-38],[-47,-15],[-63,8],[-58,33],[-56,55],[-47,75],[-35,100]] },
-  pirate: { surface: 'reef', width: 11, edge: 0x75BFB1, bed: 0x429B9F, trim: 0xA9D4B7,
-    path: [[-100,-36],[-69,-23],[-37,-16],[-15,-34],[16,-12],[33,5],[46,29],[68,39],[100,47]] },
+  pirate: { surface: 'reef', width: 6.6, edge: 0x75BFB1, bed: 0x429B9F, trim: 0xA9D4B7,
+    path: [[-100,14],[-73,14],[-64,20],[-43,41],[-36,43],[-17,42],[-4,40],[0,42],
+      [9,44],[40,44],[54,42.5],[60,41.25],[67,41],[100,42]] },
   snow: { surface: 'glacier', width: 7.0, edge: 0xDFEDF1, bed: 0x8CBED5, trim: 0xC7E5F0,
-    path: [[-30,-100],[-9,-77],[11,-64],[32,-43],[29,-16],[13,9],[18,30],[31,52],[38,73],[32,99]] },
+    path: [[-30,-100],[-9,-77],[11,-64],[29,-47],[39,-37],[41,-12],[42,18],[42,36],[35,48],[31,52],[38,73],[32,99]] },
   volcano: { surface: 'lava', width: 5.2, edge: 0xA36A59, bed: 0xD86343, trim: 0xF3A15F,
     path: [[-73,-100],[-61,-78],[-48,-58],[-56,-39],[-51,-15],[-67,2],[-49,24],[-34,44],[-5,55],[17,63],[41,69],[68,87],[97,91]] },
   space: { surface: 'moonway', width: 6.0, edge: 0x758EA3, bed: 0x505F77, trim: 0xD9B378,
     path: [[-86,79],[-57,49],[-29,31],[-15,0],[-3,-22],[19,-36],[35,-62],[65,-78],[94,-78]] },
   ruins: { surface: 'ruins', width: 4.65, edge: 0xA9B3A0, bed: 0x719E99, trim: 0xC7C6AA,
-    path: [[81,-100],[66,-80],[59,-64],[44,-43],[28,-19],[29,1],[43,26],[27,46],[16,67],[21,100]] },
+    path: [[81,-100],[66,-80],[59,-64],[47,-46],[42,-34],[42,18],[39,32],[35,44],[27,51],[16,67],[21,100]] },
 };
 
 function pathSegments(path: readonly Point[]) {
@@ -352,12 +441,7 @@ function pathSegments(path: readonly Point[]) {
 
 const FARM_CREEK_SEGMENTS = pathSegments(FARM_CREEK);
 const FARM_DELIVERY_SEGMENTS = pathSegments(FARM_DELIVERY_ROUTE);
-export const DESERT_CANYON: readonly Point[] = [[-20,-100],[-12,-79],[0,-64],[14,-50],[30,-45],[54,-34],[75,-17],[99,-16]];
 export const DESERT_GORGE_WIDTH = 7.2;
-const CANYON_SEGMENTS = pathSegments(DESERT_CANYON);
-const DESERT_BRIDGE: Scenery = { id: 'desert-canyon-bridge', label: '峡谷石拱桥', shape: 'desertBridge',
-  main: 0xBD865F, accent: 0xF0C68D, diameter: 12.6, mass: 97, width: 3.55, length: 11.55, height: 2.06, duration: .71 };
-const DESERT_CROSSINGS = [1,3,5];
 export const DESERT_STREET_PAINT = [
   [0x68876D,0xC6D79B], [0xB67B55,0x6DA89A], [0xA55F4B,0xDE9268],
   [0xBF986E,0xF3D7A3], [0xAD7954,0xE9BD78], [0xC7D1CE,0x9DAAC2],
@@ -452,11 +536,8 @@ function railSpawns(line: RailLine, tint: number): ScenerySpawn[] {
 }
 
 function desertSpawns(theme: ThemeMap): ScenerySpawn[] {
-  const spawns: ScenerySpawn[] = DESERT_CROSSINGS.map(index => {
-    const { from, dx, dz, length } = CANYON_SEGMENTS[index];
-    return { kind: 'scenery', scenery: DESERT_BRIDGE, color: 0, x: from[0]+dx*length/2,
-      z: from[1]+dz*length/2, yaw: Math.atan2(dz,-dx) };
-  });
+  const spawns: ScenerySpawn[] = DESERT_CROSSINGS.map(({x,z,yaw}) =>
+    ({ kind: 'scenery', scenery: DESERT_BRIDGE, color: 0, x, z, yaw }));
   const camel = theme.props.find(form => form.shape === 'camel')!;
   const caravans: readonly (readonly [Point, Point])[] = [
     [[-76,-44],[-61,-45]], [[18,12],[35,15]], [[-57,45],[-43,52]],
@@ -474,11 +555,14 @@ function desertSpawns(theme: ThemeMap): ScenerySpawn[] {
 }
 
 function farmSpawns(theme: ThemeMap): ScenerySpawn[] {
-  const spawns: ScenerySpawn[] = [1,5,7].map(index => {
+  const spawns: ScenerySpawn[] = [1,5].map(index => {
     const { from, dx, dz, length } = FARM_CREEK_SEGMENTS[index];
     return { kind: 'scenery', scenery: FARM_BRIDGE, color: 0, x: from[0]+dx*length/2,
       z: from[1]+dz*length/2, yaw: Math.atan2(dz,-dx) };
   });
+  const [[westX,westZ],[eastX,eastZ]] = FARM_SOUTH_BRIDGE;
+  spawns.push({ kind: 'scenery', scenery: FARM_BRIDGE, color: 0, x: (westX+eastX)/2, z: (westZ+eastZ)/2,
+    yaw: Math.atan2(eastX-westX,eastZ-westZ) });
   const cow = theme.props.find(form => form.shape === 'cow')!;
   const harvester = theme.props.find(form => form.label === '收割车')!;
   for (let lane=0; lane<3; lane++) {
@@ -677,42 +761,30 @@ function shoreCrosses(outline: readonly Point[], [left,near,right,far]: Bounds) 
 // Build reservations from the same outlines and dimensions used by the ground mesh.
 export function themeShoreline(theme: ThemeMap) {
   const water: { outline: readonly Point[]; bounds: Bounds }[] = [];
-  const islands = new Map<number, readonly Point[]>();
-  const add = (outline: readonly Point[]) => {
+  const islands: typeof water = [];
+  const bounded = (outline: readonly Point[]) => {
     const xs = outline.map(([x]) => x), zs = outline.map(([,z]) => z);
-    water.push({ outline, bounds: [Math.min(...xs),Math.min(...zs),Math.max(...xs),Math.max(...zs)] });
+    const bounds: Bounds = [Math.min(...xs),Math.min(...zs),Math.max(...xs),Math.max(...zs)];
+    return { outline, bounds };
   };
+  const add = (outline: readonly Point[]) => water.push(bounded(outline));
   const rectangle = (x: number, z: number, width: number, length: number) =>
     add(ribbonOutline([x,z-length/2],[x,z+length/2],width));
-  const waterway = (path: readonly Point[], width: number, sides: number) => {
-    for (const [i, point] of path.entries()) {
-      if (i) add(ribbonOutline(path[i-1],point,width));
-      add(Array.from({ length: sides }, (_, vertex) => {
-        const angle = vertex*Math.PI*2/sides;
-        return [point[0]+Math.cos(angle)*width/2,point[1]-Math.sin(angle)*width/2];
-      }));
-    }
-  };
-
-  for (const [row, cells] of theme.rows.entries()) {
-    for (const [col, cell] of [...cells].entries()) {
-      const x = (col-3)*THEME_CELL, z = (row-3)*THEME_CELL, seed = row*3.1+col*1.7;
-      if (cell === '~') {
-        if (theme.id === 'space') continue; // Lunar craters are dry terrain.
-        const desert = theme.id === 'desert';
-        add(lakeOutline(x,z,seed,desert));
-        lakeJoins(theme,row,col).forEach(add);
-        continue;
+  for (const { outline } of themeBasins(theme)) add(outline);
+  if (theme.id === 'pirate' || theme.id === 'desert') {
+    for (const [row, cells] of theme.rows.entries()) {
+      for (const [col, cell] of [...cells].entries()) {
+        if (cell === '~') continue;
+        const x = (col-3)*THEME_CELL, z = (row-3)*THEME_CELL;
+        if (theme.id === 'pirate') islands.push(bounded(pirateIslandOutline(row,col)));
+        if (theme.id === 'desert' && districtAt(theme,col,row).layout === 'garden') rectangle(x+2.2,z,1.1,25);
       }
-      if (theme.id === 'pirate') islands.set(row*7+col,patchOutline(x,z,ISLAND_RADII[0],ISLAND_RADII[1],seed));
-      if (theme.id === 'farm' && Object.values(FARM_YARDS).some(([px,pz]) => x === px && z === pz)) continue;
-      const { layout } = districtAt(theme,col,row);
-      if (layout === 'fishPonds') add(pondOutline(x,z,seed));
-      if (theme.id === 'desert' && layout === 'garden') rectangle(x+2.2,z,1.1,25);
     }
   }
-  if (theme.landform && theme.landform.surface !== 'moonway') waterway(theme.landform.path,theme.landform.width,14);
-  if (theme.id === 'farm') waterway(FARM_CREEK,FARM_CREEK_WIDTH,12);
+  if (theme.landform && theme.landform.surface !== 'moonway' && theme.landform.surface !== 'reef') {
+    waterwayOutlines(theme.landform.path,theme.landform.width,14).forEach(add);
+  }
+  if (theme.id === 'farm') waterwayOutlines(FARM_CREEK,FARM_CREEK_WIDTH,12).forEach(add);
   if (theme.id === 'cyberpunk') {
     const { x, from, to, width } = CYBER_CANAL;
     rectangle(x,(from+to)/2,width,to-from);
@@ -726,9 +798,8 @@ export function themeShoreline(theme: ThemeMap) {
       if (inOutline(x,z,outline) || shoreCrosses(outline,footprint)) return false;
     }
     if (theme.id !== 'pirate') return true;
-    const col = Math.round(x/THEME_CELL)+3, row = Math.round(z/THEME_CELL)+3;
-    const island = islands.get(row*7+col);
-    return !!island && inOutline(x,z,island) && !shoreCrosses(island,footprint);
+    return islands.some(({outline,bounds: [ax,az,bx,bz]}) =>
+      left >= ax && near >= az && right <= bx && far <= bz && inOutline(x,z,outline) && !shoreCrosses(outline,footprint));
   };
 }
 
@@ -772,18 +843,22 @@ const LANDMARK_EDGE_SITES: readonly Point[] = [
 
 export function themeSpawns(theme: ThemeMap): Spawn[] {
   const spawns: Spawn[] = [];
+  const dryFoundation = themeShoreline(theme);
   const place = (scenery: Scenery, x: number, z: number, yaw = 0, moving = false, color = 0, repeatedProp = false) => {
     const route = moving ? { x, z, yaw, length: 4.2, speed: .82, offset: 1 } : undefined;
-    spawns.push({ kind: 'scenery', scenery, color, x, z, yaw, route, repeatedProp });
+    const afloat = (scenery.shape === 'raft' || scenery.shape === 'ship') &&
+      (route ? [0,.25,.50,.75,1] : [0]).every(t =>
+        !dryFoundation(x+Math.sin(yaw)*t*(route?.length ?? 0),z+Math.cos(yaw)*t*(route?.length ?? 0),0,0));
+    const y = afloat ? themeWaterElevation(theme.id) : undefined;
+    spawns.push({ kind: 'scenery', scenery, color, x, z, y, yaw, route, repeatedProp });
   };
   const base = theme.props;
   const cyber = theme.id === 'cyberpunk';
   const desert = theme.id === 'desert';
   const farm = theme.id === 'farm';
   const common = base.slice(0,7);
-  const dryFoundation = themeShoreline(theme);
   const landform = theme.landform;
-  const cut = landform && landform.surface !== 'glacier' && landform.surface !== 'moonway'
+  const cut = landform && landform.surface !== 'glacier' && landform.surface !== 'moonway' && landform.surface !== 'reef'
     ? pathSegments(landform.path) : [];
   // Starter pickups follow the existing intro route and reserve that route from district props.
   for (let line = 0; line < 3; line++) {
@@ -851,7 +926,7 @@ export function themeSpawns(theme: ThemeMap): Spawn[] {
           cyber && form.height > RAIL_DECK-.75 ? CYBER_RAIL_LINES :
           form.shape === 'raft' || form.shape === 'ship' || form.shape === 'bridge' ? [] : cut;
         const corridorWidth = desert ? DESERT_GORGE_WIDTH : farm ? FARM_CREEK_WIDTH :
-          landform ? landform.width*(landform.surface === 'reef' ? .65 : 1) : RAIL_WIDTH;
+          landform ? landform.width : RAIL_WIDTH;
         for (const line of corridors) {
             const px = x+centerX-line.from[0], pz = z+centerZ-line.from[1];
             const along = px*line.dx+pz*line.dz, side = px*line.dz-pz*line.dx;

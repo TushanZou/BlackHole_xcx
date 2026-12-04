@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image
 from PIL.PngImagePlugin import PngInfo
 
 
@@ -50,20 +50,48 @@ def clip_to_map(points, limit):
     return np.asarray(points)
 
 
+def triangle_visibility(points, depth):
+    a, b, c = points
+    u, v = b - a, c - a
+    area = u[0] * v[1] - u[1] * v[0]
+    if abs(area) < 1e-6:
+        return
+    left, top = np.maximum(0, np.floor(points[:, :2].min(axis=0)).astype(int))
+    right, bottom = np.minimum(depth.shape[::-1], np.ceil(points[:, :2].max(axis=0)).astype(int))
+    if right <= left or bottom <= top:
+        return
+    for row in range(top, bottom, 128):
+        end = min(row + 128, bottom)
+        yy, xx = np.ogrid[row:end, left:right]
+        x, y = xx + .5 - a[0], yy + .5 - a[1]
+        w1 = (x * v[1] - y * v[0]) / area
+        w2 = (u[0] * y - u[1] * x) / area
+        w0 = 1 - w1 - w2
+        distance = a[2] + w1 * u[2] + w2 * v[2]
+        region = depth[row:end, left:right]
+        mask = (w0 >= -1e-6) & (w1 >= -1e-6) & (w2 >= -1e-6) & (distance > region)
+        region[mask] = distance[mask]
+        yield np.s_[row:end, left:right], mask, w0, w1, w2
+
+
 def paint_ground(image, mesh, basis, offset, scale, limit):
-    draw = ImageDraw.Draw(image)
     vertices = np.asarray(mesh["positions"]).reshape(-1, 3)
     faces = np.asarray(mesh["indices"]).reshape(-1, 3)
     normals = np.asarray(mesh["normals"]).reshape(-1, 3)
     colors = np.rint(255 * np.asarray(mesh["colors"]).reshape(-1, 4)[:, :3]).astype(np.uint8)
-    for index in np.argsort(vertices[faces, 1].mean(axis=1), kind="stable"):
-        face = faces[index]
-        if normals[face[0], 1] <= 0:
-            continue
+    pixels = np.array(image)
+    depth = np.full(pixels.shape[:2], -np.inf, dtype=np.float32)
+    for face in faces[normals[faces[:, 0]] @ basis[:, 2] > 1e-6]:
         points = clip_to_map(vertices[face], limit)
-        if len(points) >= 3:
-            xy = points @ basis[:, :2] * scale + offset
-            draw.polygon([tuple(point) for point in xy], fill=tuple(colors[face[0]]))
+        if len(points) < 3:
+            continue
+        projected = points @ basis
+        projected[:, :2] = projected[:, :2] * scale + offset
+        for i in range(1, len(projected) - 1):
+            for region, visible, *_ in triangle_visibility(projected[[0, i, i + 1]], depth):
+                pixels[region][visible] = colors[face[0]]
+    image.paste(Image.fromarray(pixels))
+    return depth
 
 
 def paint_shadows(image, shadows, basis, offset, scale):
@@ -127,35 +155,19 @@ def raster_model(mesh, yaw, basis, scale):
     sky = [.46, .67, .80] + reflect[:, None] * [.22, .15, .11]
     for index in np.flatnonzero(normal @ basis[:, 2] > 1e-6):
         face = faces[index]
-        points = projected[face]
-        a, b, c = points
-        u, v = b - a, c - a
-        area = u[0] * v[1] - u[1] * v[0]
-        if abs(area) < 1e-6:
-            continue
-        left, top = np.floor(points[:, :2].min(axis=0)).astype(int)
-        right, bottom = np.ceil(points[:, :2].max(axis=0)).astype(int)
-        yy, xx = np.ogrid[top:bottom, left:right]
-        x, y = xx + .5 - a[0], yy + .5 - a[1]
-        w1 = (x * v[1] - y * v[0]) / area
-        w2 = (u[0] * y - u[1] * x) / area
-        w0 = 1 - w1 - w2
-        distance = a[2] + w1 * u[2] + w2 * v[2]
-        region = depth[top:bottom, left:right]
-        mask = (w0 >= -1e-6) & (w1 >= -1e-6) & (w2 >= -1e-6) & (distance > region)
-        region[mask] = distance[mask]
-        shade = lit[index]
-        surface, _ = uv[face[0]]
-        if surface > 1.5:
-            t = w0 * uv[face[0], 1] + w1 * uv[face[1], 1] + w2 * uv[face[2], 1]
-            t = t[mask, None]
-            if surface > 2.5:
-                tint = .14 + .46 * smoothstep(.05, .98, t)
-                shade = shade * [.80, .93, 1.06] * (1 - tint) + sky[index] * tint
-            else:
-                sheen = (.06 + .20 * reflect[index]) * (.38 + .62 * t)
-                shade = shade * (1 - sheen) + np.array([1., .96, .86]) * sheen
-        image[top:bottom, left:right][mask] = np.rint(np.clip(shade, 0, 1) * 255).astype(np.uint8)
+        for region, mask, w0, w1, w2 in triangle_visibility(projected[face], depth):
+            shade = lit[index]
+            surface, _ = uv[face[0]]
+            if surface > 1.5:
+                t = w0 * uv[face[0], 1] + w1 * uv[face[1], 1] + w2 * uv[face[2], 1]
+                t = t[mask, None]
+                if surface > 2.5:
+                    tint = .14 + .46 * smoothstep(.05, .98, t)
+                    shade = shade * [.80, .93, 1.06] * (1 - tint) + sky[index] * tint
+                else:
+                    sheen = (.06 + .20 * reflect[index]) * (.38 + .62 * t)
+                    shade = shade * (1 - sheen) + np.array([1., .96, .86]) * sheen
+            image[region][mask] = np.rint(np.clip(shade, 0, 1) * 255).astype(np.uint8)
     return origin, depth, Image.fromarray(image)
 
 
@@ -169,12 +181,12 @@ def render(data, output):
     lower, upper = projected.min(axis=0), projected.max(axis=0)
     models = {}
     placements = []
-    for key, x, z, yaw in data["objects"]:
+    for key, x, z, yaw, y in data["objects"]:
         tag = key, round(yaw, 7)
         if tag not in models:
             models[tag] = raster_model(data["meshes"][key], yaw, basis, scale)
         origin, depth, sprite = models[tag]
-        position = np.array([x, 0, z]) @ basis
+        position = np.array([x, y, z]) @ basis
         corner = np.rint(position[:2] * scale).astype(int) + origin
         lower = np.minimum(lower, corner)
         upper = np.maximum(upper, corner + sprite.size)
@@ -183,15 +195,14 @@ def render(data, output):
     offset = 48 - np.floor(lower).astype(int)
     width, height = np.ceil(upper).astype(int) + offset + 48
     image = Image.new("RGB", (width, height), rgb(data["sky"]))
-    paint_ground(image, data["terrain"], basis, offset, scale, limit)
+    scene_depth = paint_ground(image, data["terrain"], basis, offset, scale, limit)
     paint_shadows(image, data["shadows"], basis, offset, scale)
     paint_hole(image, data, basis, offset, scale)
-    scene_depth = np.zeros((height, width), dtype=np.float32)
     for corner, distance, model_depth, sprite in placements:
         left, top = corner + offset
         right, bottom = left + sprite.width, top + sprite.height
         region = scene_depth[top:bottom, left:right]
-        depth = model_depth + distance + limit * 3
+        depth = model_depth + distance
         visible = depth > region
         if np.any(visible):
             region[visible] = depth[visible]

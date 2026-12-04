@@ -1,6 +1,6 @@
 import { createSpawns } from './City';
 import { mapInteractions } from './MapInteractions';
-import { THEMES, themeSpawns } from './ThemeMaps';
+import { THEMES, themeSpawns, themeWaterElevation } from './ThemeMaps';
 import type { ThemeMap } from './ThemeMaps';
 import { World } from './World';
 import type { Scenery, SceneryShape, Spawn } from './World';
@@ -100,10 +100,11 @@ function patrolsFor(themeId?: ThemeMap['id']): Spawn[] {
       vehicle:plan.vehicle, duration:.38, diameter, mass, width, length, height };
   }
   const lanes = plan?.lanes ?? TOWN_LANES;
+  const y = themeId && plan?.shape === 'fish' ? themeWaterElevation(themeId)-.04 : undefined;
   return lanes.map(([x,z,toX,toZ], i) => {
     const yaw = Math.atan2(toX-x,toZ-z);
     const route = { x, z, yaw, length: Math.hypot(toX-x,toZ-z), speed: plan?.speed ?? 2.1, offset: .8+i*2.35 };
-    return scenery ? { kind:'scenery', scenery, x, z, yaw, color:0, route } :
+    return scenery ? { kind:'scenery', scenery, x, z, y, yaw, color:0, route } :
       { kind:'car', x, z, yaw, color:i, route };
   });
 }

@@ -53,7 +53,7 @@ function mapData(choice, game) {
       entry.count++;
       targetCount++;
     }
-    return [[key, target.x, target.z, target.yaw]];
+    return [[key, target.x, target.z, target.yaw, target.y]];
   });
   const districts = theme?.districts.map(({ name, col, row, accent }) => ({
     name, accent, x: (col - 3) * THEME_CELL, z: (row - 3) * THEME_CELL,

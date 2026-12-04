@@ -92,7 +92,7 @@ export type SceneryShape = 'seed' | 'flower' | 'rock' | 'crate' | 'mushroom' | '
   'mechanismPad' | 'mechanismKey' | 'mechanismSlab' | 'mechanismPool';
 export type Scenery = TargetForm & { id: string; shape: SceneryShape;
   main: number; accent: number; vehicle?: boolean };
-export type Spawn = { x: number; z: number; yaw: number; color: number; route?: Route; decorative?: boolean;
+export type Spawn = { x: number; z: number; y?: number; yaw: number; color: number; route?: Route; decorative?: boolean;
   repeatedProp?: boolean } &
   ({ kind: Kind } | { kind: 'scenery'; scenery: Scenery });
 
@@ -186,7 +186,8 @@ export class Target {
   reset() {
     this.x = this.spawn.x;
     this.z = this.spawn.z;
-    this.y = this.pitch = this.roll = this.fallAge = 0;
+    this.y = this.spawn.y ?? 0;
+    this.pitch = this.roll = this.fallAge = 0;
     this.supportPitch = this.supportRoll = this.supportDrop = 0;
     this.yaw = this.spawn.yaw;
     this.cell = -1;
