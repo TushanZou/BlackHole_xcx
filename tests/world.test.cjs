@@ -281,11 +281,13 @@ test('a passing hole lowers an oversized building toward its unsupported edge an
   world.start();
   world.step(dt);
   assert.equal(shop.visualPitch, 0);
+  assert.equal(world.blockedBySize, null);
 
   world.step(dt, -.65, 0);
   step(world, .2);
   assert.ok(shop.visualPitch > .12 && shop.visualY < -.2);
   assert.equal(shop.state, 'standing');
+  assert.equal(world.blockedBySize, shop);
   assert.equal(world.activeFalls, 0);
   assert.equal(world.score, 0);
   assert.equal(world.mass, 0);
@@ -298,6 +300,7 @@ test('a passing hole lowers an oversized building toward its unsupported edge an
   world.step(dt, 5, 0);
   step(world, .5);
   assert.deepEqual([shop.visualPitch, shop.visualRoll, shop.visualY], [0, 0, 0]);
+  assert.equal(world.blockedBySize, null);
 
   world.x = -(shop.form.length / 2 + world.radius + .05);
   world.step(dt, .65, 0);
@@ -308,18 +311,20 @@ test('a passing hole lowers an oversized building toward its unsupported edge an
   assert.deepEqual([shop.visualPitch, shop.visualRoll, shop.visualY], [0, 0, 0]);
 });
 
-test('a leaning building continues falling from its current pose after meeting the original capture conditions', () => {
+test('a fitting building starts falling from its current pose when the drawn rim crosses its base center', () => {
   const world = new World([{ kind: 'shop', x: 0, z: 0, yaw: Math.PI / 2, color: 0 }]);
   const [shop] = world.targets;
-  world.reset('maximum');
-  world.x = world.radius - .05;
+  world.mass = Math.ceil(((shop.form.diameter / 2) ** 2 - radiusFor(0) ** 2) / .085);
+  world.radius = radiusFor(world.mass);
+  world.x = world.radius + .05;
   world.z = 0;
   world.start();
   step(world, .2);
   const [pitch, height] = [shop.visualPitch, shop.visualY];
   assert.equal(shop.state, 'standing');
   assert.ok(pitch > .12 && height < -.2);
-  world.step(dt, -2, 0);
+  assert.equal(world.blockedBySize, null);
+  world.step(dt, -.1, 0);
   assert.equal(shop.state, 'falling');
   assert.ok(Math.abs(shop.visualPitch - pitch) < .08);
   assert.ok(Math.abs(shop.visualY - height) < .08);
