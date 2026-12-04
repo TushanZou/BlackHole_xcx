@@ -22,7 +22,7 @@ const { createSpawns, Geometry, groundGeometry, modelGeometry } = require('../ga
 const { CityStressTest, MotionProbe } = require('../game-src/scripts/Performance.ts');
 const { MAP_FEATURES } = require('../game-src/scripts/MapFeatures.ts');
 const { createMapWorld } = require('../game-src/scripts/MapPopulation.ts');
-const { mapInteractions } = require('../game-src/scripts/MapInteractions.ts');
+const { interactionLot, mapInteractions } = require('../game-src/scripts/MapInteractions.ts');
 const { MAP_CHOICES, THEMES, THEME_CELL, districtAt, lakeJoins, lakeOutline, mapScoreKey, requiresDryFoundation,
   themeShoreline, themeSpawns } = require('../game-src/scripts/ThemeMaps.ts');
 const { themeGround, sceneryGeometry } = require('../game-src/scripts/ThemeGeometry.ts');
@@ -623,55 +623,82 @@ test('lake shorelines stay inside their tiles and neighboring basins meet throug
   assert.equal(themeShoreline(desert)(70,56,0,0),false);
 });
 
-test('lakes and channels meet at their banks while dry paving and bridge decks stay visible', () => {
-  function surfaceAt({positions,indices,colors}, x, z) {
-    let top = -Infinity, color;
+test('land ends at the waterline and raised bridges connect dry approaches', () => {
+  function surfacesAt({positions,indices,colors}, x, z) {
+    const hits = [];
     for (let i=0; i<indices.length; i+=3) {
       const vertices = indices.slice(i,i+3).map(index => positions.slice(index*3,index*3+3));
-      const height = vertices[0][1];
-      if (height < top) continue;
       const sides = vertices.map(([ax,,az],j) => {
         const [bx,,bz] = vertices[(j+1)%3];
         return (bx-ax)*(z-az) - (bz-az)*(x-ax);
       });
       const area = sides.reduce((sum,side) => sum+side,0);
       if (area >= -1e-9 || sides.some(side => side > 1e-9)) continue;
-      top = height;
+      const height = vertices.reduce((sum,[,y],j) => sum+y*sides[(j+1)%3]/area,0);
       const rgb = colors.slice(indices[i]*4,indices[i]*4+3).map(value => Math.round(value*255));
-      color = rgb[0]*0x10000 + rgb[1]*0x100 + rgb[2];
+      const color = rgb[0]*0x10000 + rgb[1]*0x100 + rgb[2];
+      hits.push({height,color});
     }
-    return color;
+    return hits.sort((a,b) => b.height-a.height);
   }
 
-  const checks = [
+  const waterChecks = [
     ['grassland',2,-82,theme => theme.terrain],
-    ['grassland',12,16,theme => theme.landform.bed],
+    ['grassland',15,15,theme => theme.landform.bed],
     ['grassland',22,28,theme => theme.terrain],
     ['forest',-78,63,() => 0x6CABA5],
-    ['forest',-60,-40,theme => theme.terrain],
     ['forest',-62,0,theme => theme.terrain],
-    ['forest',-75.75,-92.75,() => 0x8C8264],
     ['pirate',17.6,-8,theme => theme.landform.bed],
     ['pirate',-32,-26,theme => theme.terrain],
-    ['pirate',-98.25,-29.25,() => 0xEAD7A5],
-    ['snow',-92,6,theme => theme.terrain],
     ['snow',23.1,-11.5,theme => theme.landform.bed],
     ['snow',34,89,theme => theme.landform.bed],
-    ['snow',-32.25,-95.75,() => 0xBBCDD0],
     ['volcano',-84,-12,theme => theme.terrain],
     ['volcano',-62,0,theme => theme.terrain],
-    ['volcano',-38.55,39.4,theme => theme.landform.bed],
     ['ruins',-10,-34,theme => theme.terrain],
     ['ruins',22,56,theme => theme.terrain],
-    ['ruins',15.25,78.25,() => 0xA8A58C],
-    ['cyberpunk',70,69,() => 0x345D6A],
-    ['cyberpunk',70,56,() => 0x596777],
   ];
   const meshes = new Map();
-  for (const [id,x,z,expected] of checks) {
-    const theme = THEMES.find(theme => theme.id === id);
-    if (!meshes.has(id)) meshes.set(id,themeGround(theme));
-    assert.equal(surfaceAt(meshes.get(id),x*MAP_SCALE,z*MAP_SCALE),expected(theme),`${id} ${x},${z}`);
+  const themeFor = id => THEMES.find(theme => theme.id === id);
+  const layers = (id,x,z) => {
+    if (!meshes.has(id)) meshes.set(id,themeGround(themeFor(id)));
+    return surfacesAt(meshes.get(id),x*MAP_SCALE,z*MAP_SCALE);
+  };
+  for (const [id,x,z,waterColor] of waterChecks) {
+    const hits = layers(id,x,z);
+    assert.deepEqual(new Set(hits.map(hit => hit.color)),new Set([waterColor(themeFor(id))]),`${id} ${x},${z}`);
+  }
+
+  for (const [id,x,z,color] of [
+    ['forest',-75.75,-92.75,0x8C8264], ['pirate',-98.25,-29.25,0xEAD7A5],
+    ['snow',-32.25,-95.75,0xBBCDD0], ['ruins',15.25,78.25,0xA8A58C],
+    ['cyberpunk',70,69,0x345D6A], ['cyberpunk',70,56,0x596777],
+  ]) {
+    assert.equal(layers(id,x,z)[0]?.color,color,`${id} ${x},${z}`);
+  }
+  const pierIsland = layers('pirate',56,61);
+  assert.equal(pierIsland[0]?.color,0x756D60);
+  assert.ok(pierIsland.every(hit => hit.color !== themeFor('pirate').ground));
+  assert.ok(themeShoreline(themeFor('pirate'))(...interactionLot('pirate').slice(0,4)));
+
+  const bridges = [
+    ['grassland',[15.45,16.845],[10.5,16.35],[20.4,17.34],theme => theme.landform.bed],
+    ['forest',[-52.4,-35.2],[-62.5,-40.9],[-42.3,-29.5],theme => theme.terrain],
+    ['pirate',[-41.5,11],[-49,11],[-34,11],theme => theme.ground],
+    ['pirate',[70.75,39.55],[66.25,29.9],[74.6,47.8],theme => theme.landform.bed],
+    ['snow',[-83.7,8.3],[-94.8,6.5],[-72.6,10.1],theme => theme.terrain],
+    ['volcano',[-37.9,38.7],[-40.8,41.9],[-35,35.5],theme => theme.landform.bed],
+    ['ruins',[38.3,32],[33.8,32],[42.8,32],theme => theme.landform.bed],
+  ];
+  for (const [id,mid,from,to,waterColor] of bridges) {
+    const theme = themeFor(id), hits = layers(id,...mid);
+    assert.ok(hits[0]?.height >= .4,`${id} bridge deck`);
+    assert.deepEqual(new Set(hits.filter(hit => hit.height < .10).map(hit => hit.color)),
+      new Set([waterColor(theme)]),`${id} water under bridge`);
+    const dry = themeShoreline(theme);
+    for (const end of [from,to]) {
+      assert.ok(dry(...end,0,0),`${id} bridge approach`);
+      assert.ok(layers(id,...end).some(hit => hit.color === theme.path),`${id} road at bridge approach`);
+    }
   }
 });
 
@@ -849,7 +876,11 @@ test('ten themed maps have distinct layouts, local records and complete prop set
     }
     assert.ok(spawns.every(({x,z}) => Math.abs(x) <= LAYOUT_LIMIT && Math.abs(z) <= LAYOUT_LIMIT), theme.name);
     const base = themeGround(theme).positions;
-    assert.ok(Math.abs(base[0]) >= LIMIT + MAX_DIAMETER/2, theme.name);
+    for (const axis of [0,2]) {
+      const outer = base.filter((_,index) => index % 3 === axis);
+      assert.ok(Math.min(...outer) <= -LIMIT-MAX_DIAMETER/2, theme.name);
+      assert.ok(Math.max(...outer) >= LIMIT+MAX_DIAMETER/2, theme.name);
+    }
   }
 });
 

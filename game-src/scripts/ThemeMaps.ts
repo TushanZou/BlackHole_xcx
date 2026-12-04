@@ -25,12 +25,22 @@ export type ThemeMap = Omit<ThemeTemplate, 'props'> & {
 };
 export type MapChoice = { id: string; name: string; detail: string; accent: number };
 
+const GRASSLAND_BRIDGE = [[10.5,16.35],[20.4,17.34]] as const;
+export const WATER_BRIDGES: Partial<Record<ThemeId, readonly (readonly [Point,Point])[]>> = {
+  grassland: [GRASSLAND_BRIDGE],
+  forest: [[[-62.5,-40.9],[-42.3,-29.5]]],
+  pirate: [[[-49,11],[-34,11]],[[66.25,29.9],[74.6,47.8]]],
+  snow: [[[-94.8,6.5],[-72.6,10.1]]],
+  volcano: [[[-40.8,41.9],[-35,35.5]]],
+  ruins: [[[33.8,32],[42.8,32]]],
+};
+
 const TEMPLATES: ThemeTemplate[] = [
   {
     id: 'grassland', name: '风吹草原',
     ground: 0x8DA75E, patch: 0xA8BC70, terrain: 0x5B9F9C, path: 0xD0BA82, sky: 0xAEC69A, accent: 0xDDE69A,
     rows: ['aa~~aab','aab~aba','a~a~a*a','abasaab','aaab~aa','a*a~~ab','abaa~aa'],
-    paths: [[[-100,12],[-44,9],[-14,9],[16,18],[56,12],[100,33]], [[-54,-88],[-38,-36],[-36,10],[-52,64],[-72,93]]],
+    paths: [[[-100,12],[-44,9],[-14,9],...GRASSLAND_BRIDGE,[56,12],[100,33]], [[-54,-88],[-38,-36],[-36,10],[-52,64],[-72,93]]],
     props: [
       ['草籽袋','seed',0xCBB779,0xE8D59A], ['野花丛','flower',0x638A54,0xF1CA67],
       ['牧草卷','drum',0xD8B254,0xF5D38A], ['草原路碑','totem',0x92745A,0xE8CB88],
