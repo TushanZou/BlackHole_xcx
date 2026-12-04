@@ -676,6 +676,29 @@ test('land ends at the waterline and raised bridges connect dry approaches', () 
   const canyon = layers('desert',7,-57);
   assert.equal(canyon[0]?.color,0x70443E);
   assert.ok(canyon[0]?.height < -3);
+  const desert = themeFor('desert');
+  const desertBridges = themeSpawns(desert).filter(spawn => spawn.scenery.shape === 'desertBridge');
+  for (const {x,z,yaw,scenery} of desertBridges) {
+    const halfSpan = scenery.length/2, dx = Math.sin(yaw), dz = Math.cos(yaw);
+    const model = sceneryGeometry(scenery);
+    for (const end of [-1,1]) {
+      for (const distance of [halfSpan-.2,halfSpan+1.6]) {
+        for (const side of [-.65,0,.65]) {
+          const px = x+end*distance*dx+side*dz, pz = z+end*distance*dz-side*dx;
+          const hits = layers(desert.id,px,pz);
+          assert.ok(hits.some(hit => hit.color === desert.path && hit.height > 0),
+            `desert bridge at ${x},${z} has road along its axis at ${px},${pz}`);
+          assert.ok(hits.every(hit => hit.height > -.1),`desert approach at ${px},${pz} rests on dry ground`);
+        }
+      }
+      const deck = surfacesAt(model,0,end*scenery.length*MAP_SCALE*.497)[0]?.height;
+      const lip = layers(desert.id,x+end*(halfSpan+.06)*dx,z+end*(halfSpan+.06)*dz)[0]?.height;
+      const foot = layers(desert.id,x+end*(halfSpan+4)*dx,z+end*(halfSpan+4)*dz)[0]?.height;
+      assert.ok(Math.abs(deck-lip) < .1,`desert bridge at ${x},${z} meets its ramp`);
+      assert.ok(foot < .2,`desert bridge approach at ${x},${z} meets the road`);
+    }
+    assert.ok(layers(desert.id,x,z)[0]?.height < -3,`desert bridge at ${x},${z} spans the canyon`);
+  }
 
   for (const [id,x,z,color] of [
     ['forest',-75.75,-92.75,0x8C8264], ['pirate',-98.25,-29.25,0xEAD7A5], ['pirate',17.6,-8,0xAD865E],

@@ -1,6 +1,6 @@
 import { Geometry } from './City';
 import { CYBER_CANAL, CYBER_RAIL_LINES, CYBER_STREET_PAINT, DESERT_CANYON,
-  DESERT_GORGE_WIDTH, DESERT_STREET_PAINT, FARM_CREEK, FARM_CREEK_WIDTH, FARM_STREET_PAINT,
+  DESERT_BRIDGE_DECK, DESERT_CROSSINGS, DESERT_GORGE_WIDTH, DESERT_STREET_PAINT, FARM_CREEK, FARM_CREEK_WIDTH, FARM_STREET_PAINT,
   FARM_DELIVERY_ROUTE, FARM_DELIVERY_WIDTH, FARM_YARDS, RAIL_DECK, THEME_CELL, THEMES, WATER_BRIDGES, WATER_LEVEL,
   POND_OFFSET, LAKE_CHANNEL_WIDTH,
   districtAt, isSaltLake, lakeJoins, lakeOutline, patchOutline, pirateIslandOutline, pondOutline, ribbonOutline,
@@ -266,6 +266,28 @@ function paintBridge(g: Geometry, [ax,az]: Point, [bx,bz]: Point, width: number,
   }
   for (let z=ramp+.45; z<length-ramp; z+=.65) {
     top(-half+.10,half-.10,z,z+.055,deckY+.001,deckY+.001,frame);
+  }
+}
+
+function paintDesertBridgeApproaches(g: Geometry, width: number, color: number) {
+  const bankColor = blendColor(color,0x916045,.52), halfRoad = width*.5, bankY = .011;
+  for (const {x,z,yaw,halfSpan,approach,halfEntranceWidth,deckY} of DESERT_CROSSINGS) {
+    const dx = Math.sin(yaw), dz = Math.cos(yaw);
+    const point = (along: number, across: number, y: number) =>
+      [x+along*dx+across*dz,y,z+along*dz-across*dx];
+    for (const end of [-1,1]) {
+      const foot = end*approach, lip = end*(halfSpan-.015);
+      const outerLeft = point(foot,-halfRoad,bankY), outerRight = point(foot,halfRoad,bankY);
+      const innerLeft = point(lip,-halfEntranceWidth,deckY-.002), innerRight = point(lip,halfEntranceWidth,deckY-.002);
+      const corners = end < 0 ? [outerLeft,innerLeft,innerRight,outerRight] : [innerLeft,outerLeft,outerRight,innerRight];
+      g.face(corners.flat(),color);
+      for (const side of [-1,1]) {
+        const outer = side < 0 ? outerLeft : outerRight, inner = side < 0 ? innerLeft : innerRight;
+        const atBank = point(lip,side*halfEntranceWidth,BASE_LEVEL);
+        const wall = end*side > 0 ? [outer,atBank,inner] : [outer,inner,atBank];
+        g.face(wall.flat(),bankColor);
+      }
+    }
   }
 }
 
@@ -651,6 +673,7 @@ export function themeGround(theme: ThemeMap) {
   }
   const g = mesh;
   if (desert) {
+    paintDesertBridgeApproaches(g,width,theme.path);
     for (const {outline} of gorge.contours) fillOutline(g,outline,CANYON_FLOOR,0x70443E);
     for (let i=1; i<DESERT_CANYON.length; i++) {
       const a = DESERT_CANYON[i-1], b = DESERT_CANYON[i];
@@ -1600,12 +1623,12 @@ export function sceneryGeometry(form: Scenery, tint = 0) {
     for (const z of [-.28,-.15,0,.15,.28]) {
       b(0,.32+(1-Math.abs(z)*3)*.24,z,.83,.28,.153,main);
     }
-    b(0,.71,0,1,.105,1,accent);
+    b(0,DESERT_BRIDGE_DECK-.105,0,1,.105,1,accent);
     for (const x of [-.435,.435]) {
-      b(x,.815,0,.13,.115,.997,main);
+      b(x,DESERT_BRIDGE_DECK,0,.13,.115,.997,main);
       for (const z of [-.45,-.207,0,.207,.45]) b(x,.925,z,.131,.072,.034,accent);
     }
-    for (const z of [-.29,-.15,0,.15,.29]) b(0,.815,z,.69,.016,.012,0xC49265);
+    for (const z of [-.29,-.15,0,.15,.29]) b(0,DESERT_BRIDGE_DECK,z,.69,.016,.012,0xC49265);
     break;
   case 'fruitTree':
     c(0,0,0,.13,.073,.69,0x896849,6);

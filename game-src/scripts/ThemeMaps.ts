@@ -32,6 +32,21 @@ const SNOW_GLACIER_BRIDGE = [[35,-7],[48,-7]] as const;
 const RUINS_BRIDGE = [[32,32],[45,32]] as const;
 const FARM_SOUTH_BRIDGE = [[-49.4,42.15],[-37.4,41.05]] as const;
 const FOREST_WATER = 0x375F68;
+export const DESERT_CANYON: readonly Point[] = [[-20,-100],[-12,-79],[0,-64],[14,-50],[30,-45],[54,-34],[75,-17],[99,-16]];
+export const DESERT_BRIDGE_DECK = .815;
+const DESERT_BRIDGE: Scenery = { id: 'desert-canyon-bridge', label: '峡谷石拱桥', shape: 'desertBridge',
+  main: 0xBD865F, accent: 0xF0C68D, diameter: 12.6, mass: 97, width: 3.55, length: 11.55, height: 2.06, duration: .71 };
+const CANYON_SEGMENTS = pathSegments(DESERT_CANYON);
+export const DESERT_CROSSINGS = [1,3,5].map(index => {
+  const { from, dx, dz, length } = CANYON_SEGMENTS[index];
+  const x = from[0]+dx*length/2, z = from[1]+dz*length/2;
+  const halfSpan = DESERT_BRIDGE.length/2, approach = halfSpan+4.3;
+  const halfEntranceWidth = DESERT_BRIDGE.width*.37;
+  const deckY = DESERT_BRIDGE.height*DESERT_BRIDGE_DECK;
+  const road: readonly Point[] = [[x-dz*approach,z+dx*approach],[x,z],[x+dz*approach,z-dx*approach]];
+  return { x, z, yaw: Math.atan2(dz,-dx), road, approach, halfSpan, halfEntranceWidth, deckY };
+});
+
 export const WATER_BRIDGES: Partial<Record<ThemeId, readonly (readonly [Point,Point])[]>> = {
   grassland: [GRASSLAND_BRIDGE],
   forest: [FOREST_BRIDGE],
@@ -74,9 +89,9 @@ const TEMPLATES: ThemeTemplate[] = [
     ground: 0xD0A66D, patch: 0xDDB984, terrain: 0x559D91, path: 0xE9CC9C, sky: 0xD9BE89, accent: 0xFFE1A0,
     rows: ['aaaab*a','abaaaab','aa~aabb','a~~sbaa','ab~~aaa','bbaaa~~','a*aabb~'],
     paths: [
-      [[-98,31],[-59,43],[-40,35],[-19,14],[-7,8],[14,1],[46,-5],[64.5,-25.5],[78,-43],[88,-61]],
-      [[-95,-57],[-63,-56],[-39,-45],[-16,-54],[-6,-71.5],[13,-84],[51,-84]],
-      [[61,92],[51,56],[37,29],[16,9],[10,-20],[17,-38],[22,-47.5],[33,-60],[52,-67]],
+      [[-98,31],[-59,43],[-40,35],[-19,14],[-7,8],[14,1],[46,-5],...DESERT_CROSSINGS[2].road,[78,-43],[88,-61]],
+      [[-95,-57],[-63,-56],[-39,-45],[-16,-54],...DESERT_CROSSINGS[0].road,[13,-84],[51,-84]],
+      [[61,92],[51,56],[37,29],[16,9],[10,-20],...DESERT_CROSSINGS[1].road,[33,-60],[52,-67]],
       [[-58,-51],[-57,-30],[-76,1],[-62,33],[-52,68],[-72,90]],
     ],
     props: [
@@ -415,12 +430,7 @@ function pathSegments(path: readonly Point[]) {
 
 const FARM_CREEK_SEGMENTS = pathSegments(FARM_CREEK);
 const FARM_DELIVERY_SEGMENTS = pathSegments(FARM_DELIVERY_ROUTE);
-export const DESERT_CANYON: readonly Point[] = [[-20,-100],[-12,-79],[0,-64],[14,-50],[30,-45],[54,-34],[75,-17],[99,-16]];
 export const DESERT_GORGE_WIDTH = 7.2;
-const CANYON_SEGMENTS = pathSegments(DESERT_CANYON);
-const DESERT_BRIDGE: Scenery = { id: 'desert-canyon-bridge', label: '峡谷石拱桥', shape: 'desertBridge',
-  main: 0xBD865F, accent: 0xF0C68D, diameter: 12.6, mass: 97, width: 3.55, length: 11.55, height: 2.06, duration: .71 };
-const DESERT_CROSSINGS = [1,3,5];
 export const DESERT_STREET_PAINT = [
   [0x68876D,0xC6D79B], [0xB67B55,0x6DA89A], [0xA55F4B,0xDE9268],
   [0xBF986E,0xF3D7A3], [0xAD7954,0xE9BD78], [0xC7D1CE,0x9DAAC2],
@@ -515,11 +525,8 @@ function railSpawns(line: RailLine, tint: number): ScenerySpawn[] {
 }
 
 function desertSpawns(theme: ThemeMap): ScenerySpawn[] {
-  const spawns: ScenerySpawn[] = DESERT_CROSSINGS.map(index => {
-    const { from, dx, dz, length } = CANYON_SEGMENTS[index];
-    return { kind: 'scenery', scenery: DESERT_BRIDGE, color: 0, x: from[0]+dx*length/2,
-      z: from[1]+dz*length/2, yaw: Math.atan2(dz,-dx) };
-  });
+  const spawns: ScenerySpawn[] = DESERT_CROSSINGS.map(({x,z,yaw}) =>
+    ({ kind: 'scenery', scenery: DESERT_BRIDGE, color: 0, x, z, yaw }));
   const camel = theme.props.find(form => form.shape === 'camel')!;
   const caravans: readonly (readonly [Point, Point])[] = [
     [[-76,-44],[-61,-45]], [[18,12],[35,15]], [[-57,45],[-43,52]],
