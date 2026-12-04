@@ -132,6 +132,7 @@ export class Target {
   readonly vehicle: boolean;
   readonly fallStyle: FallStyle;
   readonly pivotY: number;
+  readonly footprintRadius: number;
   x = 0;
   y = 0;
   z = 0;
@@ -151,6 +152,10 @@ export class Target {
   startRoll = 0;
   tipPitch = 0;
   tipRoll = 0;
+  private startY = 0;
+  private supportPitch = 0;
+  private supportRoll = 0;
+  private supportDrop = 0;
   private routeDistance = 0;
   private routeDirection = 1;
   initiallyHidden = false;
@@ -159,12 +164,17 @@ export class Target {
   interactionBounds?: readonly InteractionPoint[];
 
   get route() { return this.routeOverride ?? this.spawn.route; }
+  get hasSupportTilt() { return this.supportPitch !== 0 || this.supportRoll !== 0; }
+  get visualPitch() { return this.pitch + this.supportPitch; }
+  get visualRoll() { return this.roll + this.supportRoll; }
+  get visualY() { return this.y - this.supportDrop; }
 
   constructor(spawn: Spawn, footprintScale = 1) {
     this.spawn = spawn;
     const form = spawn.kind === 'scenery' ? spawn.scenery : types[spawn.kind];
     this.form = footprintScale === 1 ? form :
       { ...form, width: form.width * footprintScale, length: form.length * footprintScale };
+    this.footprintRadius = Math.hypot(this.form.width, this.form.length) * .5;
     this.vehicle = spawn.kind === 'scenery' ? !!spawn.scenery.vehicle
       : spawn.kind === 'car' || spawn.kind === 'bus' || spawn.kind === 'van';
     this.fallStyle = spawn.kind === 'scenery' ? LANDMARK_FALLS[spawn.scenery.shape] ?? 'standard' :
@@ -177,6 +187,7 @@ export class Target {
     this.x = this.spawn.x;
     this.z = this.spawn.z;
     this.y = this.pitch = this.roll = this.fallAge = 0;
+    this.supportPitch = this.supportRoll = this.supportDrop = 0;
     this.yaw = this.spawn.yaw;
     this.cell = -1;
     this.stamp = 0;
@@ -234,23 +245,61 @@ export class Target {
     this.yaw = route.yaw + (this.routeDirection > 0 ? 0 : Math.PI);
   }
 
-  tipToward(x: number, z: number) {
+  applySupport(dx: number, dz: number, radius: number, blend: number) {
+    if (Math.abs(this.y) > .05) return false;
+    const sin = Math.sin(this.yaw), cos = Math.cos(this.yaw);
+    const side = dx * cos - dz * sin, front = dx * sin + dz * cos;
+    const halfWidth = this.form.width * .5, halfLength = this.form.length * .5;
+    const gapX = Math.max(0, Math.abs(side) - halfWidth);
+    const gapZ = Math.max(0, Math.abs(front) - halfLength);
+    const radiusSquared = radius * radius;
+    if (gapX * gapX + gapZ * gapZ >= radiusSquared) return false;
+
+    // The remaining edges support the building. A centered hole can leave them balanced.
+    const pitch = lostEdge(front - halfLength, side, halfWidth, radiusSquared) -
+      lostEdge(front + halfLength, side, halfWidth, radiusSquared);
+    const roll = lostEdge(side + halfWidth, front, halfLength, radiusSquared) -
+      lostEdge(side - halfWidth, front, halfLength, radiusSquared);
+    this.updateSupport(pitch * .65, roll * .65, blend);
+    return true;
+  }
+
+  updateSupport(pitch: number, roll: number, blend: number) {
+    this.supportPitch += (pitch - this.supportPitch) * blend;
+    this.supportRoll += (roll - this.supportRoll) * blend;
+    if (pitch === 0 && roll === 0 && Math.abs(this.supportPitch) + Math.abs(this.supportRoll) < .002) {
+      this.supportPitch = this.supportRoll = 0;
+    }
+    this.supportDrop = (this.form.length * Math.abs(Math.sin(this.supportPitch)) +
+      this.form.width * Math.abs(Math.sin(this.supportRoll))) * .5;
+  }
+
+  private tipToward(x: number, z: number) {
     const dx = x - this.x;
     const dz = z - this.z;
     const right = dx * Math.cos(this.yaw) - dz * Math.sin(this.yaw);
     const forward = dz * Math.cos(this.yaw) + dx * Math.sin(this.yaw);
-    const vehicle = this.vehicle;
-    const building = this.form.mass >= 45;
-    this.tipPitch = building ? -.095 * Math.sign(forward) : (vehicle ? 1.31 : .88) * Math.sign(forward);
-    this.tipRoll = clamp(-right / this.form.width, -.6, .6) * (building ? .20 : vehicle ? .44 : 1.2);
+    if (this.form.mass >= 45) {
+      const distance = Math.max(.04, Math.hypot(dx, dz));
+      this.tipPitch = .31 * forward / distance;
+      this.tipRoll = -.31 * right / distance;
+      return;
+    }
+    this.tipPitch = (this.vehicle ? 1.31 : .88) * Math.sign(forward);
+    this.tipRoll = clamp(-right / this.form.width, -.6, .6) * (this.vehicle ? .44 : 1.2);
   }
 
   startFall(holeX: number, holeZ: number, radius: number) {
     this.state = 'falling';
     this.startX = this.x;
+    this.startY = this.visualY;
     this.startZ = this.z;
-    this.startPitch = this.pitch;
-    this.startRoll = this.roll;
+    this.startPitch = this.visualPitch;
+    this.startRoll = this.visualRoll;
+    this.y = this.startY;
+    this.pitch = this.startPitch;
+    this.roll = this.startRoll;
+    this.supportPitch = this.supportRoll = this.supportDrop = 0;
     const dx = this.x - holeX;
     const dz = this.z - holeZ;
     const distance = Math.hypot(dx, dz);
@@ -312,9 +361,17 @@ export class Target {
     this.z = this.startZ + (this.fallZ - this.startZ) * pull;
     this.pitch = this.startPitch + (this.tipPitch - this.startPitch) * pitch;
     this.roll = this.startRoll + (this.tipRoll - this.startRoll) * roll;
-    this.y = sink ? -(Math.max(this.form.height, this.form.length) + .9 + this.pivotY * .12) * sink : 0;
+    const endY = -(Math.max(this.form.height, this.form.length) + .9 + this.pivotY * .12);
+    this.y = this.startY + (endY - this.startY) * sink;
     return false;
   }
+}
+
+function lostEdge(across: number, along: number, halfLength: number, radiusSquared: number) {
+  const chordSquared = radiusSquared - across * across;
+  if (chordSquared <= 0 || halfLength <= 0) return 0;
+  const chord = Math.sqrt(chordSquared);
+  return Math.max(0, Math.min(halfLength, along + chord) - Math.max(-halfLength, along - chord)) / (2 * halfLength);
 }
 
 function cellIndex(n: number) {
@@ -333,6 +390,7 @@ export class World {
   private readonly grid: Target[][] = Array.from({ length: CELLS * CELLS }, () => []);
   private readonly falling: Target[] = [];
   private readonly leaning: Target[] = [];
+  private readonly maxFootprintRadius: number;
   private readonly candidates: Target[] = [];
   private stamp = 0;
   private pausedPhase: Phase = 'ready';
@@ -427,6 +485,8 @@ export class World {
     }));
     this.barriers = interactions.flatMap(spec => spec.barriers?.map(bind) ?? []);
     this.targets = targets;
+    this.maxFootprintRadius = targets.reduce((radius, target) =>
+      target.spawn.decorative ? radius : Math.max(radius, target.footprintRadius), 0);
     this.hintSizes = [...new Set(this.targets.filter(target => !target.spawn.decorative)
       .map(target => target.form.diameter))].sort((a,b) => a-b);
     this.moving = this.targets.filter(target => target.spawn.route);
@@ -744,7 +804,7 @@ export class World {
     const dz = this.z - az;
     const lengthSquared = dx * dx + dz * dz;
     const inverse = lengthSquared ? 1 / lengthSquared : 0;
-    const padding = this.radius + 5;
+    const padding = this.radius + this.maxFootprintRadius;
     const minX = cellIndex(Math.min(ax, this.x) - padding);
     const maxX = cellIndex(Math.max(ax, this.x) + padding);
     const minZ = cellIndex(Math.min(az, this.z) - padding);
@@ -759,43 +819,41 @@ export class World {
     const leanAmount = 1 - Math.exp(-22 * dt);
     for (const target of this.candidates) {
       const form = target.form;
-      if (this.diameter < form.diameter) continue;
       const t = distanceOnSegment(target.x, target.z, ax, az, dx, dz, inverse);
       const holeX = ax + dx * t;
       const holeZ = az + dz * t;
-      const distance = Math.hypot(holeX - target.x, holeZ - target.z);
-      if (distance > this.radius + Math.max(form.width, form.length) * .35) continue;
+      const relativeX = holeX - target.x, relativeZ = holeZ - target.z;
+      const distanceSquared = relativeX * relativeX + relativeZ * relativeZ;
+      const reach = this.radius + target.footprintRadius;
+      if (distanceSquared > reach * reach) continue;
       // A train can leave an occupied section. It turns back at sections that have already fallen.
       if (this.occupiedTrack(target)) continue;
-      target.stamp = stamp;
-      const forwardX = Math.sin(target.yaw) * form.length * .33;
-      const forwardZ = Math.cos(target.yaw) * form.length * .33;
-      const nearSupport = Math.min(
-        Math.hypot(holeX - target.x - forwardX, holeZ - target.z - forwardZ),
-        Math.hypot(holeX - target.x + forwardX, holeZ - target.z + forwardZ),
-      );
       const building = form.mass >= 45;
       const centerLimit = this.radius - (building ? Math.max(form.width, form.length) * .31 : 0);
-      if (nearSupport <= this.radius && distance <= centerLimit) {
-        this.remove(target);
-        target.startFall(holeX, holeZ, this.radius);
-        this.falling.push(target);
-        this.impact = Math.max(this.impact, form.mass >= 8 ? 1 : .68);
-      } else {
-        if (target.pitch === 0 && target.roll === 0) this.leaning.push(target);
-        target.tipToward(holeX, holeZ);
-        target.pitch += (target.tipPitch * .18 - target.pitch) * leanAmount;
-        target.roll += (target.tipRoll * .18 - target.roll) * leanAmount;
+      if (this.diameter >= form.diameter && centerLimit >= 0 && distanceSquared <= centerLimit * centerLimit) {
+        const forwardX = Math.sin(target.yaw) * form.length * .33;
+        const forwardZ = Math.cos(target.yaw) * form.length * .33;
+        const nearSupport = Math.min(Math.hypot(relativeX - forwardX, relativeZ - forwardZ),
+          Math.hypot(relativeX + forwardX, relativeZ + forwardZ));
+        if (nearSupport <= this.radius) {
+          this.remove(target);
+          target.startFall(holeX, holeZ, this.radius);
+          this.falling.push(target);
+          this.impact = Math.max(this.impact, form.mass >= 8 ? 1 : .68);
+          continue;
+        }
       }
+      const wasLeaning = target.hasSupportTilt;
+      if (!target.applySupport(relativeX, relativeZ, this.radius, leanAmount) || !target.hasSupportTilt) continue;
+      if (!wasLeaning) this.leaning.push(target);
+      target.stamp = stamp;
     }
     for (let i = this.leaning.length - 1; i >= 0; i--) {
       const target = this.leaning[i];
-      if (target.state === 'standing' && target.stamp === stamp) continue;
       if (target.state === 'standing') {
-        target.pitch *= 1 - leanAmount;
-        target.roll *= 1 - leanAmount;
-        if (Math.abs(target.pitch) + Math.abs(target.roll) > .002) continue;
-        target.pitch = target.roll = 0;
+        if (target.present && target.stamp === stamp) continue;
+        target.updateSupport(0, 0, target.present ? leanAmount : 1);
+        if (target.hasSupportTilt) continue;
       }
       this.leaning[i] = this.leaning[this.leaning.length - 1];
       this.leaning.pop();

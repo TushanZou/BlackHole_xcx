@@ -32,13 +32,14 @@ export class CityShadows {
     const building = form.mass >= 45;
     if (!target.present || target.state === 'gone' || (!person && !vehicle && !building)) return;
 
-    const pitch = Math.abs(Math.sin(target.pitch));
-    const roll = Math.abs(Math.sin(target.roll));
+    const pitch = Math.abs(Math.sin(target.visualPitch));
+    const roll = Math.abs(Math.sin(target.visualRoll));
     const lift = pitch * form.length * .36 + roll * form.width * .28;
-    const fade = 1 - Math.min(1, -target.y / (form.height * .68 + lift * .4));
+    const y = target.visualY;
+    const fade = 1 - Math.min(1, -y / (form.height * .68 + lift * .4));
     if (fade <= 0) return;
 
-    const height = Math.max(0, form.height * .35 + lift + target.y);
+    const height = Math.max(0, form.height * .35 + lift + y);
     const castX = height * SUN_OFFSET_X;
     const castZ = height * SUN_OFFSET_Z;
     const x = target.x + castX * .62;
@@ -46,7 +47,7 @@ export class CityShadows {
     const sin = Math.sin(target.yaw);
     const cos = Math.cos(target.yaw);
     const width = form.width * .62 + .10 + Math.abs(castX*cos - castZ*sin) * .43;
-    const length = form.length * (.17 + .45 * Math.cos(target.pitch)) + .10
+    const length = form.length * (.17 + .45 * Math.cos(target.visualPitch)) + .10
       + pitch * form.height * .24 + Math.abs(castX*sin + castZ*cos) * .43;
     const opacity = fade * (person ? .25 : building ? .34 : .35);
     const first = this.count++ * 4;

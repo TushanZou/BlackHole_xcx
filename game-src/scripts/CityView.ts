@@ -15,7 +15,7 @@ const HINT_LIMIT = 6;
 
 type Model = {
   target: Target; node: Node; renderer: MeshRenderer; standing: Material;
-  x: number; y: number; z: number; pitch: number; yaw: number; roll: number; falling: boolean;
+  x: number; y: number; z: number; pitch: number; yaw: number; roll: number; holeClipped: boolean;
 };
 type Chunk = {
   node: Node; actors: Model[];
@@ -33,7 +33,7 @@ export class CityView {
   private readonly ground: Material;
   private readonly solid: Material;
   private readonly walking: Material;
-  private readonly falling: Material;
+  private readonly holeClipped: Material;
   private readonly hintMaterial: Material;
   private readonly hintColor = new Vec4(1,.86,.44,1);
   private readonly hintTargets: Target[] = [];
@@ -75,7 +75,7 @@ export class CityView {
     const instancing = director.root?.device.hasFeature(gfx.Feature.INSTANCED_ARRAYS) ?? false;
     this.solid = this.material(effect, { USE_INSTANCING: instancing });
     this.walking = this.material(effect, { USE_INSTANCING: instancing, CITY_WALK: true });
-    this.falling = this.material(effect, { USE_INSTANCING: instancing, CITY_HOLE: true, CITY_CLIP: true });
+    this.holeClipped = this.material(effect, { USE_INSTANCING: instancing, CITY_HOLE: true, CITY_CLIP: true });
     this.hintMaterial = new Material();
     this.hintMaterial.initialize({ effectAsset: effect, technique: 2 });
     for (let i=0; i<HINT_LIMIT; i++) {
@@ -126,7 +126,7 @@ export class CityView {
       renderer.mesh = this.getModel(target);
       renderer.setMaterial(standing, 0);
       chunk.actors.push({ node, renderer, target, standing, x: NaN, y: NaN, z: NaN,
-        pitch: NaN, yaw: NaN, roll: NaN, falling: false });
+        pitch: NaN, yaw: NaN, roll: NaN, holeClipped: false });
     }
     const dust = new Geometry();
     dust.box(0, 0, 0, .11, .11, .11, 0xF2D7AA);
@@ -275,7 +275,7 @@ export class CityView {
     if (this.hole.x !== world.x || this.hole.y !== world.z || this.hole.z !== world.radius || this.hole.w !== pulse) {
       this.hole.set(world.x, world.z, world.radius, pulse);
       this.ground.setProperty('hole', this.hole);
-      this.falling.setProperty('hole', this.hole);
+      this.holeClipped.setProperty('hole', this.hole);
       this.shadowMaterial.setProperty('hole', this.hole);
     }
     this.visibleCount = 0;
@@ -342,11 +342,11 @@ export class CityView {
       if (renderer.mesh !== mesh) renderer.mesh = mesh;
       const sx = 1 + thickness/width, sy = 1 + thickness/height, sz = 1 + thickness/length;
       node.setScale(sx,sy,sz);
-      node.setRotationFromEuler(target.pitch*RAD_TO_DEG,target.yaw*RAD_TO_DEG,target.roll*RAD_TO_DEG);
+      node.setRotationFromEuler(target.visualPitch*RAD_TO_DEG,target.yaw*RAD_TO_DEG,target.visualRoll*RAD_TO_DEG);
       // Scale the inverted hull around its center so it outlines the roof as well as the base.
       this.pivot.set(0,-thickness*(target.pivotY ? target.pivotY/height : .45),0);
       Vec3.transformQuat(this.turnedPivot,this.pivot,node.rotation);
-      node.setPosition(target.x+this.turnedPivot.x,target.y+this.turnedPivot.y,target.z+this.turnedPivot.z);
+      node.setPosition(target.x+this.turnedPivot.x,target.visualY+this.turnedPivot.y,target.z+this.turnedPivot.z);
       if (!node.active) node.active = true;
     }
     for (let i=used; i<this.hints.length; i++) {
@@ -363,23 +363,24 @@ export class CityView {
       }
       // Cocos culls individual meshes inside the active chunks.
       if (!node.active) node.active = true;
-      const falling = target.state === 'falling';
-      if (model.falling !== falling) {
-        model.falling = falling;
-        model.renderer.setMaterial(falling ? this.falling : model.standing, 0);
+      const holeClipped = target.state === 'falling' || target.hasSupportTilt;
+      if (model.holeClipped !== holeClipped) {
+        model.holeClipped = holeClipped;
+        model.renderer.setMaterial(holeClipped ? this.holeClipped : model.standing, 0);
       }
-      const rotated = model.pitch !== target.pitch || model.yaw !== target.yaw || model.roll !== target.roll;
+      const pitch = target.visualPitch, roll = target.visualRoll, y = target.visualY;
+      const rotated = model.pitch !== pitch || model.yaw !== target.yaw || model.roll !== roll;
       if (rotated) {
-        model.pitch = target.pitch;
+        model.pitch = pitch;
         model.yaw = target.yaw;
-        model.roll = target.roll;
+        model.roll = roll;
         node.setRotationFromEuler(model.pitch * RAD_TO_DEG, model.yaw * RAD_TO_DEG, model.roll * RAD_TO_DEG);
       }
-      if (model.x !== target.x || model.y !== target.y || model.z !== target.z || (rotated && target.pivotY)) {
+      if (model.x !== target.x || model.y !== y || model.z !== target.z || (rotated && target.pivotY)) {
         model.x = target.x;
-        model.y = target.y;
+        model.y = y;
         model.z = target.z;
-        if (falling && target.pivotY) {
+        if (holeClipped && target.pivotY) {
           this.pivot.set(0,target.pivotY,0);
           Vec3.transformQuat(this.turnedPivot,this.pivot,node.rotation);
           node.setPosition(model.x-this.turnedPivot.x, model.y+target.pivotY-this.turnedPivot.y,
@@ -410,7 +411,7 @@ export class CityView {
     this.ground.destroy();
     this.solid.destroy();
     this.walking.destroy();
-    this.falling.destroy();
+    this.holeClipped.destroy();
     this.hintMaterial.destroy();
   }
 }
