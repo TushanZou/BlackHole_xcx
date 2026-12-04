@@ -1,14 +1,6 @@
 # 吞噬黑洞
 
-## 团结引擎版本
-
-团结版已接入全部 11 张地图。使用 Node.js 24 运行 `node tools/export-unity-town.cjs`，再用团结编辑器 **1.11.2（2022.3.62t19）** 打开 `unity/`，选择 **BlackHole → Open Game** 后按 Play。开局和结算画面都能换地图。Windows 上也可用 `tools/build-unity.ps1 -Editor <Tuanjie.exe 的路径>` 构建试玩包。
-
-构建时自动导出每张图的标注俯视图和团结实渲染游戏视角图，输出到 `map-previews/unity/`。也可从编辑器选择 **BlackHole → Export Map PNGs**。微信构建、存档行为和回归检查见 [团结版说明](unity/README.md)。
-
 ## 微信开发者工具
-
-以下是 Cocos 参考版的运行与构建说明，用于对照团结版的玩法、地图和真机体验。
 
 从 Git 新检出项目后，先运行下方的构建命令生成微信运行包，再导入开发者工具。
 
