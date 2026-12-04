@@ -1,4 +1,8 @@
-/build/
+# Local build output
+/[Bb]uild/
+/[Bb]uilds/
+/dist/
+
 /node_modules/
 /project.private.config.json
 
@@ -10,9 +14,10 @@
 /first-screen.js
 /game.js
 /game.json
+/logo.png
+/slogan.png
 /src/
 /web-adapter.js
 
-# Generated map sheets, render cache, and other PNG output
+# Generated map sheets and render cache
 /map-previews/
-*.png

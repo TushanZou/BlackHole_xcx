@@ -204,7 +204,7 @@
 
 ## 6. 工程落地
 
-团结引擎工程位于 `unity/`，对局由 C# 运行。11 张地图的布局、模型、路线和机关数据从 `game-src/` 导出并按图加载。Cocos 源码保留作为玩法回归和标注图参考。团结版和 Cocos 参考版的运行说明见 [README.md](README.md)。
+采用 **Cocos Creator 3D + TypeScript**。微信开发者工具直接打开本项目根目录。源文件放在 `game-src/`，构建脚本在 `build/creator/` 创建临时编辑器工程，导出微信小游戏后把 `game.js`、`game.json` 和运行资源同步到根目录。构建步骤见 [README.md](README.md)。[Cocos Creator 微信小游戏发布文档](https://docs.cocos.com/creator/3.8/manual/zh/editor/publish/publish-wechatgame.html)
 
 | 模块 | 职责 |
 | --- | --- |
