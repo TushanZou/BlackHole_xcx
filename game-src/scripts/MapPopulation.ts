@@ -17,6 +17,11 @@ const TOWN_LANES: readonly Lane[] = [
   [1.4,-61,1.4,-52],[-65,1.4,-56,1.4],[41,1.4,50,1.4],
 ];
 
+const TOWN_WALKWAYS: readonly Lane[] = [
+  [-5,7,-5,19],[5,7,5,19],[-55.5,-4,-40.5,-4],[45.5,-4,60.5,-4],
+  [-29,-46.5,-29,-31.5],[31,-55,31,-43],[-31,34.5,-31,49.5],[41.5,31,56.5,31],
+];
+
 function fishLanes(ponds: readonly (readonly [x: number, z: number])[]): Lane[] {
   return ponds.flatMap(([x,z]) => [-3.6,-1.2,1.2,3.6].map(offset =>
     [x-5,z+offset,x+5,z+offset] as const));
@@ -91,14 +96,79 @@ const PATROLS: Record<ThemeMap['id'], PatrolPlan> = {
   },
 };
 
+// Short routes spread extra movers between the opening area and outlying districts.
+const EXTRA_PATROLS: Record<ThemeMap['id'], PatrolPlan> = {
+  grassland: {
+    label:'草坡小牛', shape:'cow', speed:1.3, main:0xAE7956, accent:0xF0D8AD,
+    size:[2.5,6,.8,1.35,1.1],
+    lanes:[[-14,-1.5,-14,13.5],[8.5,-13,23.5,-13],[-61.5,-42,-46.5,-42],[39.5,-42,48.5,-42],
+      [-42,45.5,-42,54.5],[56,52.5,56,61.5],[-54,-75.5,-54,-60.5],[9.5,66,18.5,66]],
+  },
+  forest: {
+    label:'林间山羊', shape:'animal', speed:1.4, main:0x9C785A, accent:0xEEDBBD,
+    size:[1.8,3,.67,1.1,.96],
+    lanes:[[-14.5,8,-5.5,8],[13,-.5,13,14.5],[-40,-24.5,-40,-9.5],[42,-54.5,42,-39.5],
+      [-48,46,-36,46],[43,41.5,43,56.5],[-21,-68,-9,-68],[13,44.5,13,59.5]],
+  },
+  desert: {
+    label:'驿站手推车', shape:'wagon', speed:1.3, main:0xA76F49, accent:0xE5BC81, vehicle:true,
+    size:[2.2,5,.8,1.25,1.05],
+    lanes:[[-14,4.5,-14,-4.5],[13,9,13,21],[-43,-43.5,-43,-28.5],[34.5,-40,49.5,-40],
+      [-42,56.5,-42,65.5],[43,49.5,43,58.5],[-16,50.5,-16,65.5],[62.5,12,77.5,12]],
+  },
+  cyberpunk: {
+    label:'街区配送机器人', shape:'robot', speed:2.2, main:0x69A0D6, accent:0x43F7DC, vehicle:true,
+    size:[1.7,3,.76,.88,.95],
+    lanes:[[-11,4.5,-11,13.5],[15,1.5,15,10.5],[-43,-37,-43,-25],[43,-49.5,43,-34.5],
+      [-60.5,42,-45.5,42],[38.5,40,53.5,40],[-6.5,-42,8.5,-42],[-4.5,54,4.5,54]],
+  },
+  pirate: {
+    label:'岛上运货车', shape:'wagon', speed:1.05, main:0x87523E, accent:0xE9B067, vehicle:true,
+    size:[2.1,5,.8,1.22,1],
+    lanes:[[-8,-1,0,-1],[-13,23,-13,27],[-24,-3,-24,3],[4,-30,12,-30],
+      [-30,24,-26,24],[65,28,69,28],[-30,-47,-26,-47],[-3,52,3,52]],
+  },
+  snow: {
+    label:'雪地轻橇', shape:'snowSled', speed:2.1, main:0x526B8A, accent:0xF0C46C, vehicle:true,
+    size:[1.8,4,.8,1.25,.76],
+    lanes:[[-15.5,13,-.5,13],[10,-7.5,10,1.5],[-46.5,-43,-37.5,-43],[44,-49,44,-37],
+      [-57.5,41,-42.5,41],[43,44,43,56],[-6.5,-43,8.5,-43],[14,50.5,14,65.5]],
+  },
+  volcano: {
+    label:'工坊搬运叉车', shape:'forklift', speed:1.55, main:0xAF7451, accent:0xF5B460, vehicle:true,
+    size:[2.4,6,.88,1.3,1.2],
+    lanes:[[-16,8,-4,8],[13,-8,13,4],[-50,-42,-38,-42],[36.5,-43,51.5,-43],
+      [-53,42,-41,42],[40.5,42,55.5,42],[-14.5,-44,.5,-44],[6.5,67,15.5,67]],
+  },
+  farm: {
+    label:'果园运筐车', shape:'wagon', speed:1.2, main:0x8F6046, accent:0xE8AB69, vehicle:true,
+    size:[2.1,5,.8,1.24,1.05],
+    lanes:[[-4.5,3,4.5,3],[11.5,14,20.5,14],[-41.5,-42,-32.5,-42],[42,-43,54,-43],
+      [-59.5,43,-50.5,43],[56,42,68,42],[-.5,-58,14.5,-58],[14,47.5,14,62.5]],
+  },
+  space: {
+    label:'样本搬运机器人', shape:'robot', speed:1.75, main:0xB8CBD0, accent:0x79F2D5, vehicle:true,
+    size:[1.7,4,.75,.96,.89],
+    lanes:[[-11.5,0,3.5,0],[13,1.5,13,10.5],[-54.5,-42,-39.5,-42],[39.5,-40,54.5,-40],
+      [-43,37.5,-43,52.5],[43,40,43,52],[-9.5,-70,5.5,-70],[13,51.5,13,66.5]],
+  },
+  ruins: {
+    label:'发掘工具车', shape:'wagon', speed:1.15, main:0x9B7055, accent:0xD7956F, vehicle:true,
+    size:[1.9,4,.72,1.13,.95],
+    lanes:[[-12.5,8,-3.5,8],[12,-1.5,12,13.5],[-41,-49.5,-41,-34.5],[30.5,-43,39.5,-43],
+      [-43,39.5,-43,54.5],[41,41.5,41,56.5],[-12.5,-57,2.5,-57],[-3.5,68,11.5,68]],
+  },
+};
+
+function patrolScenery(id: string, plan: PatrolPlan): Scenery {
+  const [diameter,mass,width,length,height] = plan.size;
+  return { id, label:plan.label, shape:plan.shape, main:plan.main, accent:plan.accent,
+    vehicle:plan.vehicle, duration:.38, diameter, mass, width, length, height };
+}
+
 function patrolsFor(themeId?: ThemeMap['id']): Spawn[] {
   const plan = themeId ? PATROLS[themeId] : undefined;
-  let scenery: Scenery | undefined;
-  if (plan) {
-    const [diameter,mass,width,length,height] = plan.size;
-    scenery = { id:`patrol-${themeId}`, label:plan.label, shape:plan.shape, main:plan.main, accent:plan.accent,
-      vehicle:plan.vehicle, duration:.38, diameter, mass, width, length, height };
-  }
+  const scenery = plan ? patrolScenery('patrol-'+themeId,plan) : undefined;
   const lanes = plan?.lanes ?? TOWN_LANES;
   return lanes.map(([x,z,toX,toZ], i) => {
     const yaw = Math.atan2(toX-x,toZ-z);
@@ -108,11 +178,23 @@ function patrolsFor(themeId?: ThemeMap['id']): Spawn[] {
   });
 }
 
+function extraPatrolsFor(themeId?: ThemeMap['id']): Spawn[] {
+  const plan = themeId ? EXTRA_PATROLS[themeId] : undefined;
+  const scenery = plan ? patrolScenery('patrol-extra-'+themeId,plan) : undefined;
+  const lanes = plan?.lanes ?? TOWN_WALKWAYS;
+  return lanes.map(([x,z,toX,toZ], i) => {
+    const yaw = Math.atan2(toX-x,toZ-z);
+    const route = { x, z, yaw, length: Math.hypot(toX-x,toZ-z), speed: plan?.speed ?? 1.35, offset: 0 };
+    return scenery ? { kind:'scenery', scenery, x, z, yaw, color:0, route } :
+      { kind:'person', x, z, yaw, color:i, route };
+  });
+}
+
 export function createMapWorld(id: string) {
   const theme = THEMES.find(theme => theme.id === id);
   const authored = theme ? themeSpawns(theme) : createSpawns();
   const interactions = mapInteractions(id,authored);
-  const patrols = patrolsFor(theme?.id);
+  const patrols = [...patrolsFor(theme?.id),...extraPatrolsFor(theme?.id)];
   const mechanismSpawns = new Set(interactions.flatMap(({controls,stages,barriers}) =>
     [...controls,...stages.map(stage => stage.spawn),...(barriers ?? [])]));
   const original = new Set([...authored,...mechanismSpawns]);
