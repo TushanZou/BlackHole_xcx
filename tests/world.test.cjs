@@ -501,7 +501,7 @@ test('the 150 m town has six through roads and objects in every quarter', () => 
   }
 });
 
-test('animal maps add twenty edible animals and every map retains 70 percent of the original targets', () => {
+test('all maps add eight new movers alongside existing patrols within the same target budget', () => {
   const animalShapes = {grassland:'pony',forest:'fish',desert:'camel',pirate:'fish',farm:'chicken'};
   const routeKey = ({spawn}) => [spawn.kind,spawn.scenery?.id,spawn.x,spawn.z,spawn.yaw].join(':');
   for (const map of MAP_CHOICES) {
@@ -517,9 +517,25 @@ test('animal maps add twenty edible animals and every map retains 70 percent of 
     assert.ok([...originalMoving].every(key => movingKeys.has(key)),map.name);
     const additions = moving.filter(target => !originalMoving.has(routeKey(target)));
     const animalShape = animalShapes[map.id];
-    assert.equal(additions.length,animalShape ? 20 : 6,map.name);
+    const extra = additions.filter(({spawn}) => theme ? spawn.scenery?.id === 'patrol-extra-'+map.id :
+      spawn.kind === 'person');
+    const previous = additions.filter(target => !extra.includes(target));
+    assert.equal(extra.length,8,map.name);
+    assert.equal(previous.length,animalShape ? 20 : 6,map.name);
     assert.equal(new Set(additions.map(routeKey)).size,additions.length,map.name);
-    if (animalShape) assert.ok(additions.every(target => target.spawn.scenery?.shape === animalShape),map.name);
+    if (animalShape) assert.ok(previous.every(target => target.spawn.scenery?.shape === animalShape),map.name);
+    assert.ok(extra.some(({x,z}) => Math.hypot(x-START_X,z-START_Z) < 10),map.name);
+    if (theme) {
+      const isDry = themeShoreline(theme);
+      for (const {route,form} of extra) {
+        const sin = Math.sin(route.yaw), cos = Math.cos(route.yaw);
+        const halfLength = (form.length+route.length)/2;
+        const halfWidth = form.width/2;
+        assert.ok(isDry((route.x+sin*route.length/2)/MAP_SCALE,(route.z+cos*route.length/2)/MAP_SCALE,
+          (Math.abs(cos)*halfWidth+Math.abs(sin)*halfLength)/MAP_SCALE,
+          (Math.abs(sin)*halfWidth+Math.abs(cos)*halfLength)/MAP_SCALE),map.name+' '+form.label);
+      }
+    }
     assert.ok(additions.every(target => target.present),map.name);
     const positions = () => additions.map(({x,z}) => [x,z]);
     const resetPositions = positions();
@@ -537,9 +553,10 @@ test('animal maps add twenty edible animals and every map retains 70 percent of 
     world.resume();
     world.mass = 1483;
     world.radius = radiusFor(world.mass);
-    [world.x,world.z] = paused[0];
+    const intercepted = extra[0];
+    [world.x,world.z] = [intercepted.x,intercepted.z];
     step(world,1.5);
-    assert.equal(additions[0].state,'gone',map.name);
+    assert.equal(intercepted.state,'gone',map.name);
     world.reset();
     assert.deepEqual(positions(),resetPositions,map.name);
     assert.ok(additions.every(target => target.present && target.state === 'standing'),map.name);
